@@ -631,7 +631,7 @@ def add_page(data, container=False):
            pane(b'prt1', 'L_SettingsTitle', y=270, reference='cm_L_Scroll_ListTitle_00'),
            pane(b'prt1', 'L_SettingsHint', y=-235, reference='cm_L_SetHints_00', scale=0.55)]
     own += [pane(b'prt1', 'L_SettingsRow0', y=150, reference='cm_L_Scroll_List_00')]
-    own += [pane(b'prt1', f'L_SettingsRow{i}', y=60-(i-1)*60, reference='cm_L_Scroll_List_01') for i in range(1,6)]
+    own += [pane(b'prt1', f'L_SettingsRow{i}', y=60-(i-1)*60, reference='cm_L_Scroll_List_01') for i in range(1,9)]
     own += [pane(b'prt1', 'L_SettingsScroll', x=470, y=-60, reference='cm_L_ScrollBar_00', scale=0.5)]
     own += [pane(b'prt1', 'L_SettingsBack', x=-460, y=-280, reference='cm_L_BackBtn_00'), b'pae1\x08\0\0\0']
     own += [pane(b'pan1','N_SettingsPopup',visible=False),b'pas1\x08\0\0\0',

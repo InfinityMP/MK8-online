@@ -79,6 +79,7 @@ int main(int argc, char **argv) {
 #include <time.h>
 #include <windows.h>
 #define LOG(...) printf(__VA_ARGS__)
+#define MK8FL_NOTE() do {} while (0)  /* (flush_causes.py: the call site of a flush, off here) */
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t submit_seq;
 static __thread const char *wait_why;
@@ -143,7 +144,9 @@ int main(void) {
             runtime = prepare_host_sources(ROOT/'upstream/smm2recomp/recomp', out)
             text = (runtime/'nvn/vulkan/exec.c').read_text(encoding='utf-8')
             start = text.index('#define PACE_SLOW_NS')
-            pacing = text[start:text.index('static void cq_resolve(int i)')]
+            end = text.index('static void cq_resolve(int i)')
+            occlusion = text.find("// MK8 (toolchain/px_occlusion.py): a slot's queries", start, end)
+            pacing = text[start:end if occlusion < 0 else occlusion]  # (the parallel phases' query ranges follow)
             fixture = r'''
 #include <stdbool.h>
 #include <stdint.h>

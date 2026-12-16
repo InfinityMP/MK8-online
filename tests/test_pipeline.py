@@ -295,7 +295,7 @@ class RuntimeDependencyManifestTests(unittest.TestCase):
         import shutil
         from native import DEFAULT_COMPILER
         hooks = ('mk8_split_race_full_speed', 'mk8_guest_lan_hold_boot', 'mk8_guest_lan_hide_boot_logo',
-                 'mk8_guest_lan_start')
+                 'mk8_guest_lan_start', 'mk8_infinity_friend_mii')
         with tempfile.TemporaryDirectory() as folder:
             stage = Path(folder)
             if os.name == 'nt':
@@ -317,10 +317,13 @@ class RuntimeDependencyManifestTests(unittest.TestCase):
             self.assertTrue(set(h.encode() for h in hooks) <= pipeline.elf_undefined_symbols(files['gamelib']['path']))
             self.assertTrue(pipeline.guest_has_split_screen_hook(files))
             self.assertTrue(pipeline.guest_has_direct_lan(files))
+            self.assertTrue(pipeline.guest_has_infinity_friends(files))
             files = library(hooks[1:3])
             self.assertFalse(pipeline.guest_has_split_screen_hook(files))
             self.assertFalse(pipeline.guest_has_direct_lan(files))
+            self.assertFalse(pipeline.guest_has_infinity_friends(files))
             self.assertFalse(pipeline.guest_has_direct_lan({}))
+            self.assertFalse(pipeline.guest_has_infinity_friends({}))
 
     @unittest.skipUnless(os.name == 'nt', 'Windows PE modules (zig dlltool and an x86_64-windows-gnu DLL)')
     def test_split_cadence_capability_checks_the_linked_main_module(self):
@@ -415,6 +418,7 @@ class RuntimeDependencyManifestTests(unittest.TestCase):
             self.assertFalse(candidate['split_screen_60fps_supported'])
             self.assertTrue(candidate['bloom_supported'])
             self.assertTrue(candidate['controller_vibration_supported'])
+            self.assertEqual(candidate['dualsense_hd_supported'], WINDOWS)
             self.assertTrue(candidate['rumble_intensity_supported'])
             self.assertTrue(candidate['stick_deadzone_supported'])
             self.assertTrue(candidate['course_music_supported'])

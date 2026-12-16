@@ -78,13 +78,15 @@ def prepare_device(runtime):
 
     # VK_NV_low_latency2 adds two extensions (low_latency2 + a present-id dependency); give the
     # existing list headroom. This is a stack array, not a device/swapchain change.
-    text = _replace(
-        text,
-        '    // room for the swapchain/WSI extensions plus the fsr4 MLFI set\n'
-        '    const char *ext[16];',
-        '    // room for the swapchain/WSI extensions, the fsr4 MLFI set and DLSS-G\n'
-        '    const char *ext[20];',
-        'DLSS-G extension array size')
+    # Later patches (toolchain/conditional_gpu.py) may enlarge the array again; that counts as done.
+    if '    // room for the swapchain/WSI extensions, the fsr4 MLFI set and DLSS-G\n    const char *ext[' not in text:
+        text = _replace(
+            text,
+            '    // room for the swapchain/WSI extensions plus the fsr4 MLFI set\n'
+            '    const char *ext[16];',
+            '    // room for the swapchain/WSI extensions, the fsr4 MLFI set and DLSS-G\n'
+            '    const char *ext[20];',
+            'DLSS-G extension array size')
 
     # Request helper (false unless DLSS-G is the only frame-generation mode) and the flag that
     # says VK_NV_low_latency2 was actually enabled at device creation.

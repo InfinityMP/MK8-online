@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'toolchain'))
 import split_race_cadence as cadence
 import experimental
-from host import DEPS, prepare_host_sources
-from native import DEFAULT_COMPILER, compiler_env
+from host import DEPS, LINUX_SDK, prepare_host_sources
+from native import DEFAULT_COMPILER, TARGET_FLAGS, WINDOWS, cc, compiler_env
 
 
 KERNEL = r'''
@@ -25,9 +25,12 @@ extern uint64_t arena[1024];
 #define HEAP_BASE ((uintptr_t)arena)
 #define LD32(p) (*(uint32_t *)(uintptr_t)(p))
 #define LD8(p) (*(uint8_t *)(uintptr_t)(p))
+#define ST8(p, v) (LD8(p) = (uint8_t)(v))
 uint64_t test_load64(uint64_t p);
 #define LD64(p) test_load64(p)
 uint64_t kernel_heap_size(void);
+void rt_log(const char *fmt, ...);
+#define LOG(...) rt_log(__VA_ARGS__)
 '''
 
 # Return the interval selected by each branch. Only the adapter markers come
@@ -37,9 +40,11 @@ typedef struct { uint64_t x[32]; bool other_layout, valid_view; } Cpu;
 #define COND_NE(c) ((c)->other_layout)
 #define COND_HI(c) ((c)->valid_view)
 '''
-SOURCE = (HEADER + cadence.ENTRY + cadence.BOUNDARY + '''    c->x[0] = 2; return;
+SOURCE = (HEADER + cadence.ENTRY + cadence.BOUNDARY + '''    c->x[10] = 0x4239;
+''' + cadence.HALF_INTERVAL + '''    c->x[0] = 2; return;
 L_70003cd688:;
-    c->x[0] = 1;
+    c->x[11] = 0x4239;
+''' + cadence.FULL_INTERVAL + '''    c->x[0] = 1;
 }
 ''')
 
@@ -65,19 +70,44 @@ const char *const g_tunic_colours[N_TUNIC_COLOURS] = {0};
 const char *const g_heart_colours[N_HEART_COLOURS] = {0};
 void rt_log(const char *fmt, ...) { (void)fmt; }
 int input_pad_family(void) { return 0; }
+static int eight_players;
+int mk8_eight_players(void) { return eight_players; }
+int mk8_8p_trace(void) { return 1; }
 uint64_t arena[1024], root = MAIN_BASE + 0x133ebd0;
 static uint64_t node, context;
+static uint64_t synthetic_group_address, synthetic_groups;
 uint64_t kernel_heap_size(void) { return sizeof arena; }
 uint64_t test_load64(uint64_t p) {
     if (p == MAIN_BASE + 0x1358c70) return root;
     if (p == root + 0x20) return node;
     if (p == root + 0x28) return context;
+    if (p == synthetic_group_address) return synthetic_groups;
     assert(p >= HEAP_BASE && p <= HEAP_BASE + sizeof arena - 8);
     return *(uint64_t *)(uintptr_t)p;
 }
 static unsigned interval(bool other_layout) {
     Cpu c = {.other_layout = other_layout};
-    c.x[8] = HEAP_BASE - 0x4230;  // The unmodified branch reads one view pointer.
+    static uint64_t renderer[0x4240 / 8];
+    c.x[8] = (uintptr_t)renderer;
+    static uint8_t groups[9 * 0x410];
+    uint64_t ref = (uintptr_t)groups;
+    synthetic_group_address = c.x[8] + 0x4230;
+    synthetic_groups = ref;
+    for (uint32_t count = 4; count <= 9; ++count) {
+        LD32(c.x[8] + 0x4228) = count;
+        for (unsigned view = 0; view < 9; ++view) {
+            ST8(ref + view * 0x410 + 0x409, view < 4 ? view / 2 : 255);
+        }
+        f_70003cd5c8(&c);
+        assert(c.x[0] == LD8(c.x[8] + 0x4239));
+        for (unsigned view = 0; view < 9; ++view) {
+            const unsigned stock = view < 4 ? view / 2 : 255;
+            const unsigned wide = c.x[0] == 2 ? view / 4 : 255;
+            assert(LD8(ref + view * 0x410 + 0x409) ==
+                   (count > 4 && count <= 8 && view < count ? wide : stock));
+        }
+    }
+    LD32(c.x[8] + 0x4228) = 0;
     f_70003cd5c8(&c);
     return (unsigned)c.x[0];
 }
@@ -103,38 +133,43 @@ int main(int argc, char **argv) {
     LD32(scene + 0x184) = 4;
     *(uint64_t *)(uintptr_t)(context + 0x240) = config;
     *(uint64_t *)(uintptr_t)(config + 0x10) = rules;
-    for (int kind = 0; kind <= 4; kind += 4) {
-        LD32(rules + 8) = kind;
-        for (unsigned n = 0; n <= 8; ++n) {
-            LD32(rules + 0x188) = kind == 4 ? 3 : n;
-            LD32(rules + 0x19c) = kind == 4 ? n : 3;
-            assert(interval(false) == (enabled && (n == 3 || n == 4) ? 1 : 2));
-            assert(interval(true) == 1);
-            assert(bloom_depth(0, true, false, true) == 2);
-            assert(bloom_depth(1, true, false, true) == 0);
-            assert(bloom_depth(0x800, true, false, true) == 1);
-            assert(bloom_depth(0x801, true, false, true) == (enabled && (n == 3 || n == 4) ? 0 : 1));
-            assert(bloom_depth(0x801, true, true, true) == 1);
-            assert(bloom_depth(0x801, true, false, false) == 1);
-            assert(bloom_depth(0x801, false, false, true) == 1);
+    for (eight_players = 0; eight_players <= 1; ++eight_players) {
+        for (int kind = 0; kind <= 4; kind += 4) {
+            LD32(rules + 8) = kind;
+            const unsigned counts[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, UINT32_MAX};
+            for (unsigned i = 0; i < sizeof counts / sizeof counts[0]; ++i) {
+                unsigned n = counts[i];
+                LD32(rules + 0x188) = kind == 4 ? 3 : n;
+                LD32(rules + 0x19c) = kind == 4 ? n : 3;
+                bool full = enabled && ((n == 3 || n == 4) || (eight_players && n >= 5 && n <= 8));
+                assert(interval(false) == (full ? 1 : 2));
+                assert(interval(true) == 1);
+                assert(bloom_depth(0, true, false, true) == 2);
+                assert(bloom_depth(1, true, false, true) == 0);
+                assert(bloom_depth(0x800, true, false, true) == 1);
+                assert(bloom_depth(0x801, true, false, true) == (full ? 0 : 1));
+                assert(bloom_depth(0x801, true, true, true) == 1);
+                assert(bloom_depth(0x801, true, false, false) == 1);
+                assert(bloom_depth(0x801, false, false, true) == 1);
+            }
         }
     }
     assert(!g_settings.frame_skipping);
     for (unsigned i = 0; i < 10; ++i) {
         now_ns += 25000000;
-        assert(mk8_frame_skip_cadence(0x100, 4, 2) == 0);
+        assert(mk8_frame_skip_cadence(0x100, 8, 2) == 0);
     }
     __atomic_store_n(&g_settings.frame_skipping, true, __ATOMIC_RELAXED);
-    assert(mk8_frame_skip_cadence(0x100, 4, 2) == 0);
+    assert(mk8_frame_skip_cadence(0x100, 8, 2) == 0);
     for (unsigned i = 0; i < 4; ++i) {
         now_ns += 25000000;
-        assert(mk8_frame_skip_cadence(0x100, 4, 2) == (i == 3 ? 4 : 0));
+        assert(mk8_frame_skip_cadence(0x100, 8, 2) == (i == 3 ? 4 : 0));
     }
     for (unsigned i = 0; i < 120; ++i) {
         now_ns += 16666667;
-        assert(mk8_frame_skip_cadence(0x100, 4, 2) == (i == 119 ? 0 : 4));
+        assert(mk8_frame_skip_cadence(0x100, 8, 2) == (i == 119 ? 0 : 4));
     }
-    for (unsigned views = 1; views <= 4; ++views) {
+    for (unsigned views = 1; views <= 8; ++views) {
         for (unsigned stock = 1; stock <= 2; ++stock) {
             now_ns += 16666667;
             assert(mk8_frame_skip_cadence(0x100, views, stock) == 0);
@@ -146,15 +181,17 @@ int main(int argc, char **argv) {
             assert(mk8_frame_skip_cadence(0x100, views, stock) == stock * 2);
         }
     }
-    for (unsigned i = 0; i < 6; ++i) {
-        now_ns += 25000000;
-        assert(mk8_frame_skip_cadence(0x100, 5, 2) == 0);
-    }
+    eight_players = 1;
     LD32(rules + 0x19c) = 4;
     __atomic_store_n(&g_settings.split_screen_60fps,!enabled,__ATOMIC_RELAXED);
     assert(interval(false) == (!enabled ? 1 : 2));
+    LD32(rules + 0x19c) = 8;  // (5-8 players follow the split-screen 60 fps preference too)
+    assert(interval(false) == (!enabled ? 1 : 2));
+    eight_players = 0;
+    assert(interval(false) == 2);
+    eight_players = 1;
     LD32(scene + 0x184) = 0;
-    assert(mk8_frame_skip_cadence(0x100, 4, 2) == 0);
+    assert(mk8_frame_skip_cadence(0x100, 8, 2) == 0);
     assert(interval(false) == 2);
     assert(bloom_depth(0x801, true, false, true) == 1);
     LD32(scene + 0x184) = 4;
@@ -227,10 +264,13 @@ class SplitRaceCadenceTests(unittest.TestCase):
             source = out / 'test.c'
             source.write_text(cadence.patch(SOURCE) + cadence.patch(BLOOM_SOURCE, cadence.BLOOM_UNIT) + HARNESS, encoding='utf-8')
             exe = out / 'test.exe'
-            subprocess.run([DEFAULT_COMPILER, 'cc', '-target', 'x86_64-windows-gnu', '-O1', '-UNDEBUG',
+            sdl = [DEPS / 'lib/libSDL3.dll.a'] if WINDOWS else [
+                '-I' + str(LINUX_SDK / 'include'), '-L' + str(LINUX_SDK / 'lib'),
+                '-Wl,-rpath,' + str(LINUX_SDK / 'lib'), '-lSDL3']
+            subprocess.run([*cc(), *TARGET_FLAGS, '-O1', '-UNDEBUG',
                             '-I' + str(out), '-I' + str(runtime), '-I' + str(DEPS / 'include'),
                             source, ROOT / 'runtime/mk8/graphics/split_screen.c', runtime / 'settings.c',
-                            runtime / 'hle/bindings.c', DEPS / 'lib/libSDL3.dll.a',
+                            runtime / 'hle/bindings.c', *sdl,
                             '-o', exe], env=compiler_env(), check=True)
             ini = out / 'settings.ini'
             for value, setting, enabled in ((None, None, 0), ('1', None, 1), ('10', None, 0),

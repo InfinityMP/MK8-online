@@ -35,7 +35,9 @@ static void check_native_pages() {
             const char *error=mk8_nx_service_error(lang,status);
             assert(*error && ImTextCountCharsFromUtf8(error,nullptr)<=40);
         }
-        assert(ImTextCountCharsFromUtf8(mk8_menu_label(lang,mk8_nx_refresh_interval),nullptr)<=40);
+        for (auto label : {mk8_nx_refresh_interval,mk8_nx_invites,mk8_play_unavailable})
+            for (auto text : {label.nextendo,label.infinity})
+                assert(ImTextCountCharsFromUtf8(mk8_menu_label(lang,text),nullptr)<=40);
     }
     io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard|ImGuiConfigFlags_NavEnableGamepad;
     io.BackendFlags|=ImGuiBackendFlags_HasGamepad;
@@ -107,6 +109,54 @@ static void check_native_pages() {
     visible("Account: signed out of Nextendo"); visible("MK8 Deluxe 4.0.1");
     click("Open Nextendo"); visible("Nextendo is unavailable.");
     press(ImGuiKey_Q); // Return to Play for the next fixture.
+}
+
+static void set_variable(const char *name,const char *value) {
+#ifdef _WIN32
+    _putenv_s(name,value);
+#else
+    setenv(name,value,1);
+#endif
+}
+static void server_says(const char *text) {
+    FILE *f=fopen(getenv("RECOMP_INFINITY_STATUS"),"w");
+    assert(f && fputs(text,f)>=0 && !fclose(f));
+    ++seconds;
+}
+// Infinity is the service of every game that is not started for Nextendo.
+static void check_infinity_pages() {
+    static Mk8Social read;
+    bool connected,account_available;
+    set_variable("MK8_NEXTENDO_TEST","0");
+    online=false; seconds=1;
+    visible("Use Play on Infinity in the launcher."); visible("Account: not on Infinity");
+    assert(native_frame().find("Open Infinity")==std::string::npos);
+    press(ImGuiKey_E); visible("Use Play on Infinity in the launcher.");
+    assert(native_frame().find("Nextendo")==std::string::npos);
+
+    infinity=true; ++seconds;
+    visible("Updating Infinity data"); // The launcher has not written it yet.
+    server_says("player\tKart_1\nunlisted\n"); visible("This server does not list rooms.");
+    server_says("player\tKart_1\nonline\t3\t0\n"); visible("Updating Infinity data");
+    server_says("player\tKart_1\nonline\t3\t1\n"); visible("3 players online   |   0 rooms"); visible("No rooms are listed");
+    server_says("player\tKart_1\nonline\t7\t1\nbroken\nroom\tshort\n"
+                "room\trace\tracing\t4\t12\t0\t-\tMario Kart Stadium\nroom\tfriend\tchoosing\t2\t8\t1\t54321\t-\n");
+    visible("7 players online   |   2 rooms"); visible("Racing: Mario Kart Stadium"); visible("Choosing a course");
+    visible("Room 54321"); visible("Players: 2 / 8");
+    assert(native_frame().find("Nextendo")==std::string::npos);
+    click("Worldwide"); visible("To join a race"); press(ImGuiKey_Escape);
+    mk8_menu_nextendo_snapshot(&read,&connected,&account_available);
+    assert(connected && !account_available && read.lobby_count==2 && read.in_lobby && read.friends_ok);
+    assert(!*read.lobbies[0].id && mk8_lobby_index(&read,"54321")==1);
+    server_says("player\tKart_1\nonline\t1\t1\nroom\tmatch\twaiting\t1\t12\t1\t-\t-\n");
+    mk8_menu_nextendo_snapshot(&read,&connected,&account_available);
+    assert(!strcmp(read.lobby_id,"-") && !strcmp(read.lobby_mode,"Online match") && !strcmp(read.lobbies[0].state,"Waiting"));
+    click("Friends"); visible("1 friends"); visible("Ana"); visible("Playing"); visible("To join a friend");
+    press(ImGuiKey_Q); visible("Infinity active"); visible("Account: Kart_1");
+    visible("Back in the game, select Online Play.");
+    click("Open Infinity"); visible("1 players online"); press(ImGuiKey_Escape);
+    infinity=false;
+    set_variable("MK8_NEXTENDO_TEST","1");
 }
 
 static void check_quit_back() {

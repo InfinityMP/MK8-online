@@ -79,6 +79,8 @@ int mk8_textures_release_range(uint64_t lo, uint64_t hi, uint64_t *bytes) {
     (void)lo; (void)hi; *bytes = 0; return 0;
 }
 void backend_prefetch(const uint64_t *h, int n) { (void)h; (void)n; }
+bool backend_prefetch_async(const uint64_t *h, int n) { (void)h; (void)n; return false; }  /* (prefetch_thread.py off) */
+void backend_prefetch_join(void) {}
 void backend_execute(uint64_t handle) {
     CmdRec *r = (CmdRec *)(uintptr_t)handle;
     NvnDescPool *p = r->mk8_textures->pool;

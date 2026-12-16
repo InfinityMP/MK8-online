@@ -1976,6 +1976,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tiny_http",
+ "webkit2gtk",
  "windows-sys 0.61.2",
 ]
 

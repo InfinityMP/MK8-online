@@ -8,20 +8,28 @@ extern "C" {
 #include "net/nextendo.h"
 #include "net/netcfg.h"
 #include "net/mk8_social.h"
+uint64_t plat_now_ns(void);
 }
+#include "menu_infinity.h"
 
 extern "C" void mk8_menu_play_session(Mk8PlaySession *out) {
+    const char *overlay = getenv("MK8_ROMFS_OVERLAY");
+    out->modded = overlay && *overlay;
+    if (net_backend() == NET_BACKEND_INFINITY) {
+        out->connected = out->signed_in = true;
+        mk8_infinity_status(nullptr, out->username, sizeof out->username);
+        return;
+    }
     NxStatus account;
     nextendo_status(&account);
     out->signed_in = account.state == NX_SIGNED_IN;
     out->connected = out->signed_in && net_backend() == NET_BACKEND_NEXTENDO;
-    const char *overlay = getenv("MK8_ROMFS_OVERLAY");
-    out->modded = overlay && *overlay;
     snprintf(out->username, sizeof out->username, "%s", out->signed_in ? account.username : "");
 }
 
 static void mk8_read_social(Mk8Social *out,bool connected) {
-    if (connected) {
+    if (connected && net_backend() == NET_BACKEND_INFINITY) mk8_infinity_status(out,nullptr,0);
+    else if (connected) {
         mk8_social_refresh();
         mk8_social_snapshot(out);
     } else memset(out,0,sizeof *out);
@@ -42,16 +50,19 @@ static bool mk8_hub_enabled() {
 
 static const char *hub_text(const char *pt, const char *en, const char *es) { return mk8_ui_text(pt, en, es); }
 
-static void mk8_nextendo_start_notice() {
+static void mk8_online_start_notice() {
     static bool checked;
     if (checked) return;
     checked = true;
     const char *mii = getenv("MK8_MII_NAME");
     char account[64], message[256];
-    if (!mii || !*mii || !nextendo_pid() || net_backend() != NET_BACKEND_NEXTENDO) return;
-    bool named = nextendo_username(account, sizeof account);
+    const bool infinity = net_backend() == NET_BACKEND_INFINITY;
+    if (!mii || !*mii || (!infinity && (!nextendo_pid() || net_backend() != NET_BACKEND_NEXTENDO))) return;
+    if (infinity) mk8_infinity_status(nullptr, account, sizeof account);
+    bool named = infinity ? *account != 0 : nextendo_username(account, sizeof account);
     snprintf(message, sizeof message, "%s%s%s  ·  Mii: %s",
-             hub_text("Jogando via Nextendo", "Playing on Nextendo", "Jugando en Nextendo"),
+             infinity ? hub_text("Jogando no Infinity", "Playing on Infinity", "Jugando en Infinity")
+                      : hub_text("Jogando via Nextendo", "Playing on Nextendo", "Jugando en Nextendo"),
              named ? "  ·  " : "", named ? account : "", mii);
     menu_notice(message, 7);
 }
@@ -146,7 +157,7 @@ static void mk8_hub_draw(float scale) {
     if (nes_theme()) {
         float needed=ImGui::CalcTextSize(play_text(PLAY_SESSION)).x+22*scale;
         for (int i: mk8_home_pages)
-            needed=fmaxf(needed,ImGui::CalcTextSize(mk8_menu_label(language,mk8_menu_pages[i])).x+92*scale);
+            needed=fmaxf(needed,ImGui::CalcTextSize(mk8_menu_label(language,mk8_menu_page(i))).x+92*scale);
         navigation_width=fminf(w*.34f,fmaxf(navigation_width,needed));
     }
     ImGui::BeginChild("hub-navigation", ImVec2(navigation_width,body_h),ImGuiChildFlags_AlwaysUseWindowPadding);
@@ -161,7 +172,7 @@ static void mk8_hub_draw(float scale) {
         const ImVec4 active_ink = accent;
         ImU32 ink = ImGui::GetColorU32(current ? active_ink : muted);
         mk8_hub_icon(d,ImVec2(pos.x+32*scale,pos.y+33*scale),scale,i,ink);
-        d->AddText(ImVec2(pos.x+62*scale,pos.y+(66*scale-ImGui::GetFontSize())*.5f),ink,mk8_menu_label(language,mk8_menu_pages[i]));
+        d->AddText(ImVec2(pos.x+62*scale,pos.y+(66*scale-ImGui::GetFontSize())*.5f),ink,mk8_menu_label(language,mk8_menu_page(i)));
         if (current) d->AddRectFilled(ImVec2(pos.x+7*scale,pos.y+16*scale),ImVec2(pos.x+10*scale,pos.y+50*scale),ink,2*scale);
         if (current && ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
         ImGui::PopStyleColor();
@@ -190,7 +201,7 @@ static void mk8_hub_draw(float scale) {
     reveal = fminf(1, reveal + io.DeltaTime*3);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, reveal);
     ImGui::PushFont(nes_theme() ? menu_font_big() : g_font_big);
-    ImGui::TextUnformatted(mk8_menu_label(language,mk8_menu_pages[mk8_home_pages[mk8_home_row(page)]]));
+    ImGui::TextUnformatted(mk8_menu_label(language,mk8_menu_page(mk8_home_pages[mk8_home_row(page)])));
     ImGui::PopFont();
     if (page == MENU_PLAY) {
         ImGui::TextWrapped("%s",play_text(PLAY_INSTRUCTION));
@@ -198,10 +209,13 @@ static void mk8_hub_draw(float scale) {
         ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_Header]);
         if (ImGui::Button(mk8_menu_label(language,mk8_play_back), ImVec2(300*scale,64*scale))) set_open(false);
         ImGui::PopStyleColor();
-        if (ImGui::GetContentRegionAvail().x > 630*scale) ImGui::SameLine();
-        if(focus_play) { ImGui::SetKeyboardFocusHere(); focus_play=false; }
-        if (ImGui::Button(mk8_menu_label(language,mk8_play_open_nextendo), ImVec2(300*scale,64*scale))) {
-            open_home_page(MENU_NEXTENDO); nextendo_from_play=true;
+        // A game that was not started on Infinity can't join it.
+        if (mk8_menu_nextendo() || connected) {
+            if (ImGui::GetContentRegionAvail().x > 630*scale) ImGui::SameLine();
+            if(focus_play) { ImGui::SetKeyboardFocusHere(); focus_play=false; }
+            if (ImGui::Button(mk8_online_text(language,mk8_play_open_online), ImVec2(300*scale,64*scale))) {
+                open_home_page(MENU_NEXTENDO); nextendo_from_play=true;
+            }
         }
         ImGui::Spacing(); ImGui::Separator();
         ImGui::TextColored(muted,"%s",tr("This session", "Nesta sessão", "Esta sesión"));
@@ -216,11 +230,12 @@ static void mk8_hub_draw(float scale) {
             if(ImGui::Button(mk8_menu_label(language,mk8_nx_views[view]))) page=destination;
             ImGui::PopStyleColor();
         }
+        const bool nextendo=mk8_menu_nextendo();
         static Mk8Social social_state;
         mk8_read_social(&social_state,connected);
-        if (!connected) ImGui::TextWrapped("%s",mk8_menu_label(language,online_rows_available() ? mk8_nx_check_account : mk8_nx_launcher_signin));
-        else if (social_state.busy) ImGui::TextColored(muted,"%s",mk8_menu_label(language,mk8_nx_loading));
-        else ImGui::TextColored(muted,"%s",mk8_menu_label(language,mk8_nx_refresh_interval));
+        if (!connected) ImGui::TextWrapped("%s",online_rows_available() ? mk8_menu_label(language,mk8_nx_check_account) : mk8_online_text(language,mk8_nx_launcher_signin));
+        else if (social_state.busy) ImGui::TextColored(muted,"%s",mk8_online_text(language,mk8_nx_loading));
+        else ImGui::TextColored(muted,"%s",mk8_online_text(language,mk8_nx_refresh_interval));
         ImGui::Spacing();
         if (page == MENU_NEXTENDO && connected) {
             if (!social_state.listings_ok) ImGui::TextWrapped("%s",social_state.listings_error);
@@ -235,7 +250,7 @@ static void mk8_hub_draw(float scale) {
                 if (social_state.lobby_count && ImGui::BeginTable("live-lobbies",3,
                     ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY,ImVec2(0,210*scale))) {
                     ImGui::TableSetupColumn(mk8_menu_label(language,mk8_nx_mode),ImGuiTableColumnFlags_WidthStretch);
-                    ImGui::TableSetupColumn(mk8_menu_label(language,mk8_nx_status),ImGuiTableColumnFlags_WidthFixed,220*scale);
+                    ImGui::TableSetupColumn(mk8_menu_label(language,mk8_nx_status),ImGuiTableColumnFlags_WidthFixed,(nextendo ? 220 : 380)*scale);
                     ImGui::TableSetupColumn(mk8_menu_label(language,mk8_nx_players),ImGuiTableColumnFlags_WidthFixed,180*scale);
                     ImGui::TableHeadersRow();
                     for (int i=0;i<social_state.lobby_count;++i) {
@@ -251,10 +266,11 @@ static void mk8_hub_draw(float scale) {
                     }
                     ImGui::EndTable();
                 }
-                const char *room_title=mk8_menu_label(language,mk8_nx_room);
+                const char *room_title=mk8_online_text(language,mk8_nx_room);
                 if (details) ImGui::OpenPopup(room_title);
                 if (ImGui::BeginPopupModal(room_title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
                     ImGui::TextUnformatted(selected_room.mode);
+                    if (!nextendo) ImGui::TextUnformatted(selected_room.state);
                     ImGui::Text(tr("%d / %d players", "%d / %d jogadores", "%d / %d jugadores"),selected_room.count,selected_room.capacity);
                     ImGui::TextUnformatted(mk8_menu_label(language,mk8_nx_online_play));
                     if (ImGui::Button(tr("Close", "Fechar", "Cerrar")) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight,false) || ImGui::IsKeyPressed(ImGuiKey_Escape,false)) ImGui::CloseCurrentPopup();
@@ -274,11 +290,13 @@ static void mk8_hub_draw(float scale) {
                 ImGui::PopStyleColor();
             }
             ImGui::Spacing(); ImGui::Separator();
-            ImGui::TextWrapped("%s",tr("Nextendo is connected. Return to the game and select Online Play to find a race. You can browse rooms and check your account here.", "Nextendo conectado: volte ao jogo e escolha Online Play para encontrar uma corrida. Este painel permite consultar as salas e sua conta.", "Nextendo está conectado. Vuelve al juego y selecciona Juego en línea para buscar una carrera. Aquí puedes consultar las salas y tu cuenta."));
+            ImGui::TextWrapped("%s",!nextendo ? tr("Return to the game and select Online Play to race. Rooms for friends are listed only for who is in them.", "Volte ao jogo e escolha Online Play para correr. As salas de amigos só aparecem para quem está nelas.", "Vuelve al juego y elige Juego en línea para correr. Las salas de amigos solo aparecen para quienes están en ellas.") :
+                tr("Nextendo is connected. Return to the game and select Online Play to find a race. You can browse rooms and check your account here.", "Nextendo conectado: volte ao jogo e escolha Online Play para encontrar uma corrida. Este painel permite consultar as salas e sua conta.", "Nextendo está conectado. Vuelve al juego y selecciona Juego en línea para buscar una carrera. Aquí puedes consultar las salas y tu cuenta."));
         } else if (page == MENU_SOCIAL && connected) {
             if (!social_state.friends_ok) ImGui::TextWrapped("%s",social_state.friends_error);
             else {
-                ImGui::Text(tr("%d friends   |   %d incoming requests   |   %d sent", "%d amigos   |   %d pedidos recebidos   |   %d enviados", "%d amigos   |   %d solicitudes recibidas   |   %d enviadas"),social_state.count,social_state.requests,social_state.sent);
+                if (!nextendo) ImGui::Text(tr("%d friends", "%d amigos", "%d amigos"),social_state.count);
+                else ImGui::Text(tr("%d friends   |   %d incoming requests   |   %d sent", "%d amigos   |   %d pedidos recebidos   |   %d enviados", "%d amigos   |   %d solicitudes recibidas   |   %d enviadas"),social_state.count,social_state.requests,social_state.sent);
                 if (!social_state.count) ImGui::TextUnformatted(mk8_menu_label(language,mk8_nx_friends_empty));
                 if (reset_friend_scroll) { ImGui::SetNextWindowScroll(ImVec2(0,0)); reset_friend_scroll=false; }
                 if (ImGui::BeginTable("friends",2,ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY,ImVec2(0,300*scale))) {
@@ -295,7 +313,8 @@ static void mk8_hub_draw(float scale) {
                     }
                     ImGui::EndTable();
                 }
-                ImGui::TextWrapped("%s",tr("Race invites and joining a friend's game are currently unavailable in MK8.", "Convites de corrida e entrada na partida de um amigo ainda não estão integrados ao MK8.", "Las invitaciones a carreras y la opción de unirte a la partida de un amigo todavía no están disponibles en MK8."));
+                ImGui::TextWrapped("%s",!nextendo ? tr("To join a friend who is playing, select Online Play in the game and then Friends.", "Para entrar na partida de um amigo, escolha Online Play no jogo e depois Amigos.", "Para unirte a un amigo que está jugando, elige Juego en línea y luego Amigos.") :
+                    tr("Race invites and joining a friend's game are currently unavailable in MK8.", "Convites de corrida e entrada na partida de um amigo ainda não estão integrados ao MK8.", "Las invitaciones a carreras y la opción de unirte a la partida de un amigo todavía no están disponibles en MK8."));
             }
         }
         ImGui::Spacing();
@@ -342,7 +361,7 @@ static void mk8_hub_draw(float scale) {
         else if (settings_page == MENU_CONTROLS) tab_about();
         else if (settings_page == MENU_MODS) tab_mods();
         else if (online_rows_available()) tab_online();
-        else ImGui::TextWrapped("%s",mk8_menu_label(language,mk8_nx_launcher_signin));
+        else ImGui::TextWrapped("%s",mk8_online_text(language,mk8_nx_launcher_signin));
     }
     ImGui::PopStyleVar();
     ImGui::EndChild();

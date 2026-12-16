@@ -364,6 +364,7 @@ pub fn remove_data(base: &Path) -> Result<(), Error> {
                 "mii-library",
                 "mii-resources-generated",
                 "font-library",
+                "renhdrum",
                 "updates",
                 "native-tools",
                 "config.json",

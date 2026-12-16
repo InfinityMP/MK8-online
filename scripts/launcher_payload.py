@@ -12,7 +12,8 @@ from package_guard import audit_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "upstream/manifests/smm2recomp.json"
-# (.glsl: the bloom shaders the runtime build embeds, toolchain/castle_bloom.py and castle_blur.py)
+# (.glsl: the bloom shaders the runtime build embeds, toolchain/castle_bloom.py and castle_blur.py; .hpp: C++ headers
+# such as runtime/mk8/eight_players/lib.hpp, part of the prebuilt host key)
 SOURCE_EXTENSIONS = {".c", ".cpp", ".h", ".hpp", ".inc", ".glsl", ".json", ".mk", ".ps1", ".py", ".txt", ".cs"}
 PROVIDER_SOURCES = ("tools/build_fg_provider.py", "tools/gen_fg_blobs.py", "tools/build_upscaler_provider.py",
                     "tools/gen_upscaler_blobs.py", "tools/fetch_vendor_sdk.py", "tools/build_fsr4_provider.py",
@@ -37,6 +38,7 @@ def payload_files(windows, importer, host, host_manifest, ffmpeg):
         yield path, path.relative_to(ROOT).as_posix()
     # The Windows executable manifest and resource (toolchain/host.py links them into mk8drecomp.exe).
     for path in (ROOT / "toolchain/mii_assembly.html", ROOT / "runtime/mk8/graphics/ffx/LICENSE",
+                 ROOT / "runtime/mk8/eight_players/LICENSE-mk8dx-8p",
                  ROOT / "runtime/mk8/windows.manifest", ROOT / "runtime/mk8/windows.rc",
                  *tracked(*PROVIDER_SOURCES)):
         yield path, path.relative_to(ROOT).as_posix()

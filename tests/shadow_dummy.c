@@ -1,6 +1,11 @@
 #include <assert.h>
 #include <stdlib.h>
 #include "nvn/vulkan/vk.h"
+#ifdef MK8_TEX_GUARD  /* (texture_threads.py: the textures lock, never taken by this single-threaded fixture) */
+bool mk8_tex_threaded;
+int mk8_tex_enter(void) { return 0; }
+void mk8_tex_exit(void) {}
+#endif
 
 #undef FATAL
 #define FATAL(...) abort()

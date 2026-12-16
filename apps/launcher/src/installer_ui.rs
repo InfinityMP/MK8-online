@@ -74,6 +74,8 @@ pub fn window(uninstall_app: Option<PathBuf>) -> Result<(), Error> {
                 })
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(target_os = "linux")]
+            crate::recover_webkit(&window)?;
             let _ = parent.set(window);
             Ok(())
         })

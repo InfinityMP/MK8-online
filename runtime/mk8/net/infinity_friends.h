@@ -24,8 +24,8 @@ static bool mk8_unhex(const char *hex, uint8_t *out, size_t size) {
     return true;
 }
 
-// No list yet is an empty one: the game asks again.
-static bool mk8_infinity_friends(Mk8Social *out) {
+// No list yet is an empty one: the game asks again. The in-game menu shows it too (runtime/mk8/ui/menu_infinity.h).
+bool mk8_infinity_friends(Mk8Social *out) {
     const char *path = getenv("RECOMP_INFINITY_FRIENDS");
     FILE *f = path && *path ? fopen(path, "r") : NULL;
     if (!f) return true;

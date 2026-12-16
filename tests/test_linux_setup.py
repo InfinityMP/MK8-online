@@ -3,6 +3,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -230,6 +232,63 @@ class LinuxPackagesTests(unittest.TestCase):
             block = block[:block.index("```")].replace("\\\n", " ")
             listed = block.split()[3:]
             self.assertEqual(sorted(listed), sorted(SETUP.linux_packages.UBUNTU), guide)
+
+
+@unittest.skipUnless(sys.platform == "linux", "Requires an ordinary Linux Rust build")
+class LinuxPayloadPublicationTests(unittest.TestCase):
+    def test_publish_payload_without_portable_or_test_cfg(self):
+        rustc = shutil.which("rustc")
+        if rustc is None:
+            self.skipTest("rustc is unavailable")
+        launcher = (SCRIPTS.parent / "apps/launcher/src/main.rs").read_text(encoding="utf-8")
+        # Keep the real cfg: a Rust test harness would mask a missing Linux target.
+        helper = re.search(
+            r"^#\[cfg\([^\n]+\)\]\nfn publish_payload\([\s\S]*?^\}",
+            launcher, re.MULTILINE,
+        )
+        self.assertIsNotNone(helper, "publish_payload and its preceding cfg were not found")
+        fixture = """
+use std::{fs, path::Path};
+type Error = Box<dyn std::error::Error + Send + Sync>;
+""" + helper.group(0) + """
+fn main() -> Result<(), Error> {
+    assert!(cfg!(target_os = "linux"));
+    assert!(!cfg!(any(test, mk8_portable)));
+    let mut args = std::env::args_os().skip(1);
+    let stage = args.next().expect("staging directory");
+    let root = args.next().expect("destination directory");
+    crate::publish_payload(Path::new(&stage), Path::new(&root), std::time::Duration::ZERO)
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="mk8-linux-payload-") as folder:
+            base = Path(folder)
+            source = base / "fixture.rs"
+            binary = base / "fixture"
+            source.write_text(fixture, encoding="utf-8")
+            compiled = subprocess.run(
+                [rustc, "--edition=2021", str(source), "-o", str(binary)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            for existing in (False, True):
+                with self.subTest(existing_destination=existing):
+                    stage = base / f"stage-{existing}"
+                    root = base / f"destination-{existing}"
+                    stage.mkdir()
+                    (stage / "payload.txt").write_bytes(b"prepared payload")
+                    if existing:
+                        root.mkdir()
+                        (root / "payload.txt").write_bytes(b"existing payload")
+                    published = subprocess.run(
+                        [str(binary), str(stage), str(root)],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
+                    self.assertEqual(
+                        (root / "payload.txt").read_bytes(),
+                        b"existing payload" if existing else b"prepared payload",
+                    )
+                    self.assertFalse(stage.exists())
 
 
 class LinuxSetupTests(unittest.TestCase):

@@ -169,9 +169,11 @@ static void mk8_native_rows_pump(float scale) {
         else if (online_rows_available()) tab_online();
         else {
             auto lang=mk8_menu_language();
-            const Mk8PlaySession local{};
-            mk8_collect_row(0,"Nextendo",mk8_menu_text(lang,"Offline","Offline","Sin conexión"),
-                mk8_menu_play_text(lang,&local,PLAY_INSTRUCTION),false,false);
+            Mk8PlaySession session{};
+            mk8_menu_play_session(&session);
+            mk8_collect_row(0,mk8_menu_label(lang,mk8_menu_page(MENU_NEXTENDO)),
+                session.connected ? session.username : mk8_menu_text(lang,"Offline","Offline","Sin conexión"),
+                mk8_menu_play_text(lang,&session,PLAY_INSTRUCTION),false,false);
         }
     };
     visit();

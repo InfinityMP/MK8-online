@@ -73,6 +73,29 @@ static bool test_rumble(SDL_Gamepad *p,Uint16 low,Uint16 high,Uint32 duration) {
     }
     return SDL_RumbleGamepad(p,low,high,duration);
 }
+// Exercise the actual router with a controllable endpoint. No physical motors in CI.
+#define MK8_DUALSENSE_USB
+#include "dualsense_usb.h"
+struct Mk8DualSense { bool ready, open; int percent; float bands[8]; };
+static Mk8DualSense usb;
+static bool sony_fixture, sony_wireless;
+static unsigned usb_attempts;
+Mk8DualSense *mk8_ds_open(const char *path) {
+    (void)path;
+    ++usb_attempts;
+    if (!g_settings.dualsense_verified) return NULL;
+    CHECK(!usb.open);
+    usb.open=true;
+    return &usb;
+}
+void mk8_ds_stop(Mk8DualSense *p) { if (p) p->percent=0; }
+void mk8_ds_close(Mk8DualSense *p) { if (p) *p=(Mk8DualSense){0}; }
+void mk8_ds_shutdown(void) {}
+bool mk8_ds_submit(Mk8DualSense *p, const float target[8], int percent) {
+    CHECK(p==&usb && p->open);
+    if (!p->ready) return false;
+    memcpy(p->bands,target,sizeof p->bands); p->percent=percent; return true;
+}
 #define EXTRA_PADS 3
 static SDL_Gamepad *pad, *extra_pad[EXTRA_PADS];
 static bool mk8_paired_slot[1 + EXTRA_PADS];
@@ -141,7 +164,7 @@ static int test_hid_write(SDL_hid_device *dev,const unsigned char *data,size_t s
 #define SDL_GetGamepads pair_ids
 #define SDL_GetRealGamepadTypeForID(id) SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR
 #define SDL_GetGamepadPath(device) "nintendo_joycons_combined"
-#define SDL_GetGamepadConnectionState(device) SDL_JOYSTICK_CONNECTION_WIRELESS
+#define SDL_GetGamepadConnectionState(device) (sony_fixture && !sony_wireless ? SDL_JOYSTICK_CONNECTION_WIRED : SDL_JOYSTICK_CONNECTION_WIRELESS)
 #define SDL_hid_enumerate test_enumerate
 #define SDL_hid_free_enumeration(list) ((void)(list))
 #define SDL_hid_open_path test_open
@@ -197,6 +220,7 @@ static SDL_JoystickID attach(unsigned i,bool capable) {
     d.name="Authored vibration regression";
     d.userdata=&pulse[i];
     d.Rumble=capable?rumble:NULL;
+    if (sony_fixture && i==0) { d.vendor_id=0x054c; d.product_id=0x0ce6; }
     if(i==2) {
         d.vendor_id=0x057e;
         d.product_id=switch_product;
@@ -876,10 +900,78 @@ static void joycon_output(void) {
     memset(pulse,0,sizeof pulse);
     rejected_side=-1;virtual_hidapi_id=0;switch_product=0x2009;pad=NULL;
 }
+static void usb_output(void) {
+    sony_fixture=true;
+    SDL_JoystickID a=attach(0,true), b=attach(1,true);
+    pad=mk8_rumble_open(0,a);
+    extra_pad[0]=mk8_rumble_open(1,b);
+    uint32_t first[2], second[2];
+    handles(0,first); handles(1,second);
+    send_pair(first,.3f,.6f);
+    CHECK(!usb.open && pulse[0].low);
+    g_settings.rumble_automatic=true;
+    g_settings.rumble_intensity=25;
+    g_settings.dualsense_hd=true;
+    mk8_rumble_pump();
+    CHECK(!usb.open && usb_attempts==1);
+    for(int i=0;i<32;++i) send_pair(first,.6f,.2f);
+    CHECK(usb_attempts==1 && pulse[0].low==9830);
+    g_settings.dualsense_hd=false; mk8_rumble_pump();
+    g_settings.dualsense_verified=true;
+    g_settings.dualsense_hd=true; mk8_rumble_pump();
+    CHECK(usb.open && !usb.ready);
+    send_pair(first,.6f,.2f);
+    CHECK(pulse[0].low && !usb.percent);
+    CHECK(pulse[0].low==9830);  // SDL fallback: 0.6 * 25% of 65535.
+    usb.ready=true;
+    send_pair(first,.6f,.2f);
+    CHECK(usb.percent==50);
+    send_pair(second,.6f,.2f);
+    CHECK(pulse[1].low==9830);  // Other players keep standard calibration.
+    mk8_rumble_set_intensity(35);
+    const float values[2][4]={{.1f,81,.2f,234},{.3f,98,.4f,345}};
+    send_batch(first,values);
+    CHECK(usb.percent==35 && !memcmp(usb.bands,values,sizeof values));
+    CHECK(!pulse[0].low && !pulse[0].high);
+    send_pair(second,.3f,.7f);
+    CHECK(pulse[1].low && !memcmp(usb.bands,values,sizeof values));
+    mk8_rumble_focus(false);
+    CHECK(!usb.percent && !pulse[1].low);
+    mk8_rumble_focus(true);
+    send_batch(first,values);
+    CHECK(usb.percent==35);
+    mk8_rumble_set_intensity(0); mk8_rumble_pump();
+    CHECK(!usb.percent);
+    mk8_rumble_set_intensity(100);
+    send_batch(first,values);
+    CHECK(usb.percent==100);
+    menu_open=true; mk8_rumble_pump(); menu_open=false;
+    CHECK(!usb.percent);
+    usb.ready=false;
+    send_pair(first,.3f,.5f);
+    CHECK(pulse[0].low && !usb.percent);
+    mk8_rumble_close(0,pad); CHECK(!usb.open);
+    sony_wireless=true;
+    pad=mk8_rumble_open(0,a);
+    send_pair(first,.2f,.4f);
+    CHECK(!usb.open && pulse[0].low);
+    mk8_rumble_close(0,pad);
+    sony_wireless=false;
+    pad=mk8_rumble_open(0,a); CHECK(usb.open);
+    usb.ready=true; send_batch(first,values); CHECK(usb.percent==100);
+    g_settings.dualsense_hd=false; mk8_rumble_pump(); CHECK(!usb.open);
+    send_pair(first,.3f,.5f); CHECK(pulse[0].low);
+    mk8_rumble_close(0,pad); mk8_rumble_close(1,extra_pad[0]);
+    pad=extra_pad[0]=NULL;
+    CHECK(SDL_DetachVirtualJoystick(a) && SDL_DetachVirtualJoystick(b));
+    sony_fixture=false;
+    memset(pulse,0,sizeof pulse);
+}
 int main(void) {
     guest=VirtualAlloc((void *)(GUEST_LO+0x100000),0x20000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     CHECK(guest==(void *)(GUEST_LO+0x100000));
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
+    usb_output();
     hd_output();
     motion_paces_hd_output();
     joycon_output();

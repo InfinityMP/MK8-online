@@ -146,6 +146,19 @@ def game_data_root(config, local, identity):
     return local / 'game-data' / identity[:16]
 
 
+def guest_input_files():
+    """Files besides the game's own whose change makes the game library different (its key: build()).
+
+    The guest compiler invokes patch helpers throughout the toolchain: fingerprint them conservatively,
+    along with the shared runtime headers, the guest diagnostics unit and the 5-8 player site list that
+    toolchain/eight_players.py generates main's sites from (the runtime installs its hooks from the same
+    list, so a launcher runtime-only update must not keep a game library built from another one)."""
+    return [*(ROOT / "toolchain").rglob("*.py"),
+            *(ROOT / "runtime/mk8").rglob("*.h"),
+            ROOT / "runtime/mk8/support/ubsan_report.c",
+            ROOT / "runtime/mk8/eight_players/sites.json"]
+
+
 def build(config, local, prefer_runtime_update=False):
     require_space(local)
     started = time.perf_counter()
@@ -169,12 +182,7 @@ def build(config, local, prefer_runtime_update=False):
             inputs[str(p.relative_to(ROOT))] = sha(p)
     from native import TARGET
     inputs["target"] = TARGET
-    # The guest compiler invokes patch helpers throughout the toolchain. Fingerprint them
-    # conservatively, along with the shared runtime headers and the guest diagnostics unit.
-    guest_sources = [*(ROOT / "toolchain").rglob("*.py"),
-                     *(ROOT / "runtime/mk8").rglob("*.h"),
-                     ROOT / "runtime/mk8/support/ubsan_report.c"]
-    inputs.update({p.relative_to(ROOT).as_posix(): sha(p) for p in guest_sources})
+    inputs.update({p.relative_to(ROOT).as_posix(): sha(p) for p in guest_input_files()})
     identity = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     if prefer_runtime_update and try_runtime_update(config, local, identity, profile_path, upstream, profile["modules"]):
         return
@@ -208,6 +216,8 @@ def build(config, local, prefer_runtime_update=False):
         dll_link = pool.submit(prepare_dll_link, job / "linker-check")
         print("Etapa: traduzir AArch64 para C e preparar runtime em paralelo.", flush=True)
         subprocess.run([python_tool(), ROOT / "toolchain/recompiler/generate.py", "--source", prepared, "--exefs", imported, "--output", job / "generated", "--profile", profile_path], check=True)
+        from eight_players import generate_variant  # (5-8 player sites; toolchain/eight_players.py)
+        generate_variant(prepared, imported, job / "generated", profile, python_tool())
         receipt = {"identity": identity, "guest_key": identity, "inputs": inputs, "source": str(prepared), "generated": str(job / "generated"), "state": "generated", "gameplay_verified": False,
                    "remaining": ["link native graphics and game code", "boot and complete a race"]}
         atomic_json(job / "generation-receipt.json", receipt)
@@ -387,6 +397,13 @@ def guest_has_direct_lan(files):
     return bool(imports) and required <= imports
 
 
+def guest_has_infinity_friends(files):
+    # The friend list keeps friends without a Mii only in a main module built with toolchain/infinity.py's patch; a
+    # runtime-only build can reuse one from before it, and Infinity's friends would then be empty.
+    imports = guest_host_imports(files)
+    return bool(imports) and b'mk8_infinity_friend_mii' in imports
+
+
 def finish(config, local, executable=None):
     # A candidate enables only the explicit diagnostic launch, never normal/online play.
     from host import GAME_NAME, build_host, link_game
@@ -463,9 +480,9 @@ def finish(config, local, executable=None):
                  'pack_supported': True,  # runtime/mk8/support/romfs_overlay.c: MK8_ROMFS_OVERLAY
                  'nextendo_supported': True, 'cups_supported': True, 'temporal_upscaling_supported': True,
                  'nextendo_romfs_mods_supported': True,
-                 'romfs_long_paths_supported': True, 'nextendo_session_supported': True, 'infinity_supported': True, 'nextendo_launcher_supported': True, 'live_settings_supported': True,
+                 'romfs_long_paths_supported': True, 'nextendo_session_supported': True, 'infinity_supported': guest_has_infinity_friends(files), 'nextendo_launcher_supported': True, 'live_settings_supported': True,
                  'direct_lan_guest_supported': guest_has_direct_lan(files), 'bloom_supported': True,
-                 'controller_vibration_supported': True, 'rumble_intensity_supported': True, 'stick_deadzone_supported': True, 'course_music_supported': True,
+                 'controller_vibration_supported': True, 'dualsense_hd_supported': WINDOWS, 'rumble_intensity_supported': True, 'stick_deadzone_supported': True, 'course_music_supported': True,
                  'menu_themes_supported': True, 'menu_light_themes_supported': False, 'native_menu_palettes': True}
     if generated.get('guest_key') == generated['identity']:
         candidate['guest_build'] = {'key': generated['guest_key'], 'romfs': str(romfs.resolve())}
@@ -518,7 +535,7 @@ def update_runtime(local, candidate, source, output, identity, *, check_library=
     candidate['temporal_upscaling_supported'] = True
     candidate['romfs_long_paths_supported'] = True
     candidate['nextendo_session_supported'] = True
-    candidate['infinity_supported'] = True
+    candidate['infinity_supported'] = guest_has_infinity_friends(candidate['files'])
     candidate['nextendo_launcher_supported'] = True
     candidate['nextendo_romfs_mods_supported'] = True
     candidate['live_settings_supported'] = True
@@ -528,6 +545,7 @@ def update_runtime(local, candidate, source, output, identity, *, check_library=
     candidate['split_screen_60fps_supported'] = guest_has_split_screen_hook(candidate['files'])
     candidate['bloom_supported'] = True
     candidate['controller_vibration_supported'] = True
+    candidate['dualsense_hd_supported'] = WINDOWS
     candidate['rumble_intensity_supported'] = True
     candidate['stick_deadzone_supported'] = True
     candidate['course_music_supported'] = True  # runtime/mk8/support/course_music.c (#236)

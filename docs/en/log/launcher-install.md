@@ -2,6 +2,22 @@
 
 [Index](README.md) · [Português](../../pt-BR/log/launcher-install.md)
 
+## Linux launcher recovery after a WebKit page crash
+
+On Ubuntu 24.04 with X11, WebKitGTK 2.52.6 and a GTX 1650 SUPER, the launcher server still responded after the window went gray. The same page stayed responsive with WebGL disabled and reported a page process crash with WebGL enabled. The exact driver or rendering call is unknown.
+
+The editor waits for its first visible visit before creating the preview and loading the parts library. Both the main Linux window and the setup window that hands off to the launcher handle a WebKit crash. The handler disables WebGL on that view before reloading. A second crash with WebGL already off does not trigger another reload. Restarting the launcher allows a new attempt at 3D. This leaves the Vulkan runtime unchanged.
+
+In a browser regression, opening Play no longer requests a WebGL context for the hidden preview. In an isolated Ubuntu test under Xvfb, terminating the test page process once produced a replacement in the same launcher. Terminating the replacement caused no further reload. The user confirmed that both the WebGL-off workaround and the updated launcher worked on the affected Ubuntu machine. The hardware retest did not establish whether the fallback was triggered.
+
+## Discord Rich Presence - 2026-12-16
+
+The launcher stores the opt-in separately in `discord-presence.json`. A missing or invalid preference disables sharing. For testing, set `MK8_DISCORD_APP_ID` to a public numeric Discord application ID before starting the launcher. No token or secret is required.
+
+The project's own Discord application, **MK8 Online** (ID `1582500193318863001`), is now the default, so the switch works without setup. Its icon is the launcher's figure-8 track logo, sent as the `mk8_online_logo` art asset with the text "MK8 Online"; the activity still shows "Mario Kart 8 Deluxe" and the elapsed time. `MK8_DISCORD_APP_ID` replaces the default, and `0` or an invalid value turns presence off. An application ID is public, not a secret. Checked live against Discord desktop on Windows with the same handshake and activity the launcher sends.
+
+The game supervisor opens local Discord IPC after the game starts and retries every 15 seconds after disconnection. Closing the launcher window leaves the session running. Supervisor exit closes the connection. The activity includes the game process ID, a fixed title and start time. It excludes player names, room codes and file paths.
+
 ## Launcher reports, language and background checks — 2026-12-14
 
 Reports select only rotated game logs, skip linked inputs and redact JSON string values before serialization. Cleanup keeps the latest 20 numbered launcher reports and leaves unrelated ZIP files alone. In Ubuntu 24.04 under WSL, the launcher created a readable ZIP with Python 3 while `bsdtar` was absent. Status requests completed while a simulated update check was waiting.
@@ -31,6 +47,20 @@ On Ubuntu 24.04 x86-64, the 0.7.1 launcher rejected libpython3.12.so in the veri
 ## AppImage destination conflict (#344) — 2026-12-14
 
 On Ubuntu 24.04, a different file at the destination triggered Linux error 17. The installer now reports the path before copying and also handles a conflict during publication. The Bazzite report does not identify the failing path. This change covers AppImage installation only.
+
+## Experimental: eight-player performance options for any player count — 2026-12-08
+
+The Experimental tab gains five switches that force on, for 1–4 players too, work that is otherwise on only with 5–8 player split screen (details in the graphics log). Off leaves the runtime's default. They apply the next time the game opens, as environment variables set by the launcher:
+
+| Setting | Variable |
+|---|---|
+| Multithreaded command recording (also builds descriptor sets on the helper threads; off with DLSS / FSR) | `MK8_PARALLEL_RECORD=1` |
+| Shader prefetch on its own thread | `MK8_PREFETCH_THREAD=1` |
+| Send the frame to the GPU in chunks | `MK8_SUBMIT_DRAWS=300` |
+| Draw pending occlusion without waiting | `MK8_OCCL_VISIBLE=1` |
+| Decide known occlusion without waiting | `MK8_OCCL_KNOWN=1` |
+
+They were measured only in eight-player races; with fewer players, check images and frame pacing before relying on them.
 
 ## Quit on the main F1 menu (#313) — 2026-12-06
 
@@ -389,6 +419,12 @@ Limits: Windows qualified with fixtures; this is not a new qualification of comm
 Validation in temporary folders: 6 repair tests passed, including an ancestor junction pointing to an external file and a read-only file; 1 test with two real processes confirmed mutual exclusion, release after an abrupt interpreter exit (`os._exit`) and after an exception, preserving configuration; 7 pipeline tests passed. Rust: 36 workspace tests passed, including a real cancellation-command failure with the process still alive, a successful retry, interruption of the setup sequence and release of the locks. Formatting, Clippy, development release build and 16 browser tests (including a real relay) passed. The test initially terminated only the Windows venv redirector, leaving the interpreter active; it was fixed to cause the exit of the interpreter that actually holds the lock.
 
 Limits of this initial step: the launcher and CLI locks were distinct layers; supervision and coordination with games were expanded in the section above. Tool scripts called directly and Python functions used outside `build.py` do not acquire the launcher's locks. The path checks are not a defense against another malicious process swapping junctions during removal. No cleanup of builds or personal data was run in this round; tests use their own fixtures. No new version, installer or publication.
+
+## Ordinary Linux launcher compilation (2026-12-06)
+
+The Linux Python installer calls `publish_payload`, but that helper was gated to Windows, portable builds or tests. Ordinary Linux builds failed with E0425 while Rust test builds could hide the missing target. Its cfg now includes Linux without changing publication or Windows retry behavior. A regression compiles the actual helper and its cfg with ordinary `rustc`, without `cfg(test)` or `mk8_portable`, then checks new and already-existing destinations in temporary folders. It failed before the cfg correction and passes afterward.
+
+Four Linux setup tests and Cargo formatting pass; the real-venv test is skipped with this environment's Python 3.11. Full launcher `cargo check` and workspace Clippy stop at missing `dbus-1` development metadata, so neither full check is qualified here. No UI, download, installation or user-data change is involved.
 
 ## Private Python and automatic repair (2026-11-09)
 

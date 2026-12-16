@@ -1025,6 +1025,14 @@ impl App {
             .is_none_or(|game| game.rumble_intensity_supported)
     }
 
+    fn dualsense_hd_supported(&self) -> bool {
+        cfg!(windows)
+            && self
+                .installation()
+                .or_else(|| self.candidate())
+                .is_some_and(|game| game.dualsense_hd_supported)
+    }
+
     fn stick_deadzone_supported(&self) -> bool {
         self.installation()
             .or_else(|| self.candidate())
@@ -1256,6 +1264,7 @@ impl App {
             !game.split_screen_60fps_supported
                 || !game.bloom_supported
                 || !game.rumble_intensity_supported
+                || (cfg!(windows) && !game.dualsense_hd_supported)
                 || !game.stick_deadzone_supported
                 || !game.course_music_supported
                 || (!game.temporal_upscaling_supported
@@ -1391,6 +1400,7 @@ impl App {
                 settings["split_screen_60fps_supported"] =
                     json!(self.split_screen_60fps_supported());
                 settings["bloom_supported"] = json!(self.bloom_supported());
+                settings["dualsense_hd_supported"] = json!(self.dualsense_hd_supported());
                 settings["rumble_intensity_supported"] = json!(self.rumble_intensity_supported());
                 settings["stick_deadzone_supported"] = json!(self.stick_deadzone_supported());
                 settings["course_music_supported"] = json!(self.course_music_supported());
@@ -1481,6 +1491,7 @@ impl App {
                     let build_options = [
                         ("bloom", Self::bloom_supported as fn(&Self) -> bool, "Atualize o runtime do jogo para ajustar o bloom."),
                         ("split_screen_60fps", Self::split_screen_60fps_supported, "Atualize a build usada para jogar para ajustar os 60 FPS em tela dividida."),
+                        ("dualsense_hd", Self::dualsense_hd_supported, "Atualize a build do jogo no Windows para usar a vibração HD do DualSense."),
                         ("rumble_intensity", Self::rumble_intensity_supported, "Atualize a build do jogo para ajustar a intensidade da vibração."),
                         ("course_music", Self::course_music_supported, "Atualize a build do jogo para desligar a música das pistas."),
                         ("stick_deadzone", Self::stick_deadzone_supported, "Atualize a build do jogo para ajustar a zona morta dos analógicos."),
@@ -2431,6 +2442,18 @@ impl App {
                     .filter(|color| valid_launcher_color(color))
                     .ok_or("Esquema de cores inválido.")?;
                 mk8_manifest::save(&self.local.join("launcher-color.json"), &color)?;
+                Ok(json!({}))
+            }
+            ("GET", "/api/discord-presence") => Ok(json!({
+                "enabled": crate::discord::enabled(&self.local),
+                "available": crate::discord::configured_id().is_some(),
+            })),
+            ("POST", "/api/discord-presence") => {
+                let value: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+                let enabled = value["enabled"]
+                    .as_bool()
+                    .ok_or("Discord Rich Presence: valor inválido.")?;
+                crate::discord::save(&self.local, enabled)?;
                 Ok(json!({}))
             }
             ("POST", "/api/launcher-corners") => {
@@ -3541,6 +3564,28 @@ mod tests {
     }
 
     #[test]
+    fn discord_presence_requires_opt_in_and_survives_restart() {
+        let root = std::env::temp_dir().join(format!("mk8-discord-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let app = || App::new(root.clone(), root.clone(), Config::default(), None);
+        let endpoint = "/api/discord-presence";
+        let read = || app().handle(&Method::Get, endpoint, "").unwrap()["enabled"].clone();
+        assert_eq!(read(), false);
+        assert!(app()
+            .handle(&Method::Post, endpoint, r#"{"enabled":"yes"}"#)
+            .is_err());
+        for flag in [true, false] {
+            let body = format!(r#"{{"enabled":{flag}}}"#);
+            app().handle(&Method::Post, endpoint, &body).unwrap();
+            assert_eq!(read(), flag);
+            assert_eq!(crate::discord::enabled(&root), flag);
+        }
+        fs::write(root.join("discord-presence.json"), "broken").unwrap();
+        assert!(!crate::discord::enabled(&root));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn dlc_changes_refuse_resources_owned_by_another_session() {
         let root = std::env::temp_dir().join(format!("mk8-dlc-lock-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
@@ -3835,7 +3880,7 @@ mod tests {
             "data_root":".","shader_root":".","gameplay_verified":false,"nextendo_supported":true,
             "menu_themes_supported":true,"menu_light_themes_supported":true,"native_menu_palettes":true,"bloom_supported":true,
             "controller_vibration_supported":true,"rumble_intensity_supported":true,"stick_deadzone_supported":true,
-            "course_music_supported":true,"direct_lan_guest_supported":true,"infinity_supported":true});
+            "dualsense_hd_supported":true,"course_music_supported":true,"direct_lan_guest_supported":true,"infinity_supported":true});
         let mut app = App::new(root.clone(), root.clone(), Config::default(), None);
         save(&root.join("candidate.json"), &candidate).unwrap();
         // Every other capability is current: only the missing guest cadence hook makes it stale.
@@ -3843,6 +3888,14 @@ mod tests {
         candidate["split_screen_60fps_supported"] = json!(true);
         save(&root.join("candidate.json"), &candidate).unwrap();
         assert_eq!(app.status()["candidate_stale"], false);
+        candidate
+            .as_object_mut()
+            .unwrap()
+            .remove("dualsense_hd_supported");
+        save(&root.join("candidate.json"), &candidate).unwrap();
+        assert_eq!(app.status()["candidate_stale"], cfg!(windows));
+        assert!(!app.dualsense_hd_supported());
+        candidate["dualsense_hd_supported"] = json!(true);
         candidate
             .as_object_mut()
             .unwrap()
@@ -3923,7 +3976,7 @@ mod tests {
             "data_root":".","shader_root":".","gameplay_verified":false,"nextendo_supported":true,
             "menu_themes_supported":true,"menu_light_themes_supported":true,"native_menu_palettes":true,"bloom_supported":true,
             "controller_vibration_supported":true,"rumble_intensity_supported":true,"stick_deadzone_supported":true,"course_music_supported":true,
-            "split_screen_60fps_supported":true,"direct_lan_guest_supported":true,"infinity_supported":true})).unwrap();
+            "dualsense_hd_supported":true,"split_screen_60fps_supported":true,"direct_lan_guest_supported":true,"infinity_supported":true})).unwrap();
         let mut out = Vec::new();
         app.prepare_headless(
             HeadlessPrepare {
@@ -3984,6 +4037,7 @@ mod tests {
             bloom_supported: false,
             controller_vibration_supported: false,
             rumble_intensity_supported: false,
+            dualsense_hd_supported: false,
             stick_deadzone_supported: false,
             course_music_supported: false,
             direct_lan_guest_supported: false,

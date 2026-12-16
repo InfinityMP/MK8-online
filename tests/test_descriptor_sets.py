@@ -18,7 +18,8 @@ class DescriptorSetTests(unittest.TestCase):
             output = Path(folder)
             runtime = prepare_host_sources(ROOT / 'upstream/smm2recomp/recomp', output / 'host')
             text = (runtime / 'nvn/vulkan/exec.c').read_text(encoding='utf-8')
-            start = text.index('static uint64_t mk8_zero_uniform_seq')
+            start = text.index('uint64_t mk8_zero_uniform_seq')  # (thread_local_statics.py may make it _Thread_local)
+            start = text.rindex('\n', 0, start) + 1
             cache = text[start:text.index('// Constant buffer k of a stage', start)]
             self.assertIn('if (size <= base) return ubo_span(mk8_zero_uniform(size), size);', text)
             self.assertIn('if (!r.addr) return ubo_span(mk8_zero_uniform(size), size);', text)

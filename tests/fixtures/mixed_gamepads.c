@@ -167,8 +167,8 @@ static void set_extra_inputs(bool down) {
     pump();
 }
 static void check_extra_inputs(bool physically_held, bool visible) {
-    const int32_t expected[3][4]={{0,0,24000,0},{-20000,0,0,0},{0,-32000,0,0}};
-    const uint64_t buttons[]={1ull<<BIND_A,1ull<<BIND_A,1ull<<BIND_LEFT};
+    const int32_t expected[EXTRA_PADS][4]={{0,0,24000,0},{-20000,0,0,0},{0,-32000,0,0}};
+    const uint64_t buttons[EXTRA_PADS]={1ull<<BIND_A,1ull<<BIND_A,1ull<<BIND_LEFT};
     for(int i=0;i<EXTRA_PADS;i++) {
         uint64_t b=extra_buttons[i];
         int32_t axes[]={extra_lx[i],extra_ly[i],extra_rx[i],extra_ry[i]};
@@ -298,9 +298,9 @@ static void check_motion(unsigned player, enum Device source, bool upright_pair)
 
 static enum Mk8EditState edit(enum Mk8EditCommand cmd, int row, int other) {
     assert(mk8_edit_command(cmd,row,other));
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_PENDING);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_PENDING);
     mk8_edit_pump();
-    return mk8_edit_view(NULL,NULL);
+    return mk8_edit_view(NULL,0,NULL);
 }
 
 static void button(SDL_Joystick *j, SDL_GamepadButton button, bool pressed) {
@@ -321,7 +321,7 @@ static void check_keyboard_splitter(void) {
     attach(PRO);
     attach_as(PAIR_L, PRO);
     pump();
-    SDL_JoystickID slots[4][2] = {{ids[PAIR_L]}, {ids[PRO]}};
+    SDL_JoystickID slots[1 + EXTRA_PADS][2] = {{ids[PAIR_L]}, {ids[PRO]}};
     assert(mk8_assign_layout(slots, 0, false));
 
     // A splitter can deliver one press as both a native key and a P2 gamepad button.
@@ -524,7 +524,7 @@ static void check_tips(SDL_Joystick *generic, SDL_JoystickID spare) {
     mk8_control_tips(false,&tips); assert(!strcmp(tips.label[MK8_TIP_CONFIRM],"B")); // Still the P1 Pro.
     fixed_navigation=false;
     g_bind_key[BIND_A]=SDL_SCANCODE_K; g_bind_pad[BIND_A]=SDL_GAMEPAD_BUTTON_EAST; g_bind_pad[BIND_B]=SDL_GAMEPAD_BUTTON_SOUTH;
-    SDL_JoystickID layout[4][2]={{spare,0},{ids[PRO],0},{ids[PAIR_L],ids[PAIR_R]},{ids[SOLO_L],0}};
+    SDL_JoystickID layout[1 + EXTRA_PADS][2]={{spare,0},{ids[PRO],0},{ids[PAIR_L],ids[PAIR_R]},{ids[SOLO_L],0}};
     assert(mk8_assign_layout(layout,1,false)); mk8_tip_sync();
     mk8_control_tips(false,&tips); assert(tips.source==MK8_TIP_GENERIC && !strcmp(tips.label[MK8_TIP_CONFIRM],"East"));
     mk8_tip_icon_choice(PROMPTS_XBOX);
@@ -592,7 +592,7 @@ static void check_tips(SDL_Joystick *generic, SDL_JoystickID spare) {
 }
 
 static void check_pair_split(void) {
-    SDL_JoystickID layout[4][2]={{ids[PAIR_L],ids[PAIR_R]},{ids[PRO]}};
+    SDL_JoystickID layout[1 + EXTRA_PADS][2]={{ids[PAIR_L],ids[PAIR_R]},{ids[PRO]}};
     for (int trial=0; trial<3; ++trial) {
         enum Device moved=trial==2 ? PAIR_R : PAIR_L, kept=moved==PAIR_L ? PAIR_R : PAIR_L;
         int keyboard=trial==2 ? 0 : -1;
@@ -601,7 +601,7 @@ static void check_pair_split(void) {
         assert(mk8_edit_has_pair());
         assert(edit(MK8_EDIT_ASSIGN,1,0)==MK8_EDIT_LISTEN);
         shoulders(sticks[moved]);
-        assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY);
+        assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY);
         assert(mk8_editor.slots[0][0]==ids[kept] && !mk8_editor.slots[0][1]);
         assert(mk8_editor.slots[1][0]==ids[moved] && !mk8_editor.slots[1][1]);
         assert(!mk8_edit_has_pair());
@@ -652,13 +652,13 @@ static void check_pair_split(void) {
 }
 
 static void check_spare_seats(void) {
-    SDL_JoystickID layout[4][2]={{ids[PAIR_L],ids[PAIR_R]},{0},{ids[PRO]},{ids[SOLO_L],ids[SOLO_R]}};
+    SDL_JoystickID layout[1 + EXTRA_PADS][2]={{ids[PAIR_L],ids[PAIR_R]},{0},{ids[PRO]},{ids[SOLO_L],ids[SOLO_R]}};
     assert(mk8_assign_layout(layout,1,false));
     for (int apply=0; apply<2; ++apply) {
         assert(edit(MK8_EDIT_BEGIN,2,0)==MK8_EDIT_READY);
         assert(edit(MK8_EDIT_ASSIGN,1,0)==MK8_EDIT_LISTEN);
         shoulders(sticks[PRO]);
-        assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY);
+        assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY);
         assert(!extra_pad[0] && extra_pad[1]==SDL_GetGamepadFromID(ids[PRO]) && mk8_assigned_keyboard()==1);
         if (!apply) assert(edit(MK8_EDIT_CANCEL,0,0)==MK8_EDIT_CLOSED);
         else assert(edit(MK8_EDIT_APPLY,0,0)==MK8_EDIT_APPLIED);
@@ -694,6 +694,13 @@ static void check_live_editor(void) {
     assert(edit(MK8_EDIT_APPLY,0,0)==MK8_EDIT_APPLIED);
     assert(mk8_assigned_keyboard()==0 && SDL_GetGamepadID(pad)==ids[PAIR_L]);
     assert(mk8_assign_gamepads(NULL));
+    // Keep this device unassigned until the editor opens it, even with spare seats.
+    SDL_JoystickID assigned[1 + EXTRA_PADS][2] = {0};
+    for (unsigned seat = 0; seat <= EXTRA_PADS; ++seat) {
+        assigned[seat][0] = SDL_GetGamepadID(*mk8_primary_slot(seat));
+        assigned[seat][1] = SDL_GetGamepadID(mk8_partner[seat]);
+    }
+    assert(mk8_assign_gamepads(assigned));
     SDL_VirtualJoystickDesc d;
     SDL_INIT_INTERFACE(&d);
     d.type=SDL_JOYSTICK_TYPE_GAMEPAD; d.vendor_id=0x1209; d.product_id=1; d.name="Spare USB pad";
@@ -702,6 +709,7 @@ static void check_live_editor(void) {
     SDL_Joystick *usb=SDL_OpenJoystick(spare); assert(usb); pump();
     assert(!SDL_GetGamepadFromID(spare));
     check_tips(usb,spare);
+    assert(mk8_assign_gamepads(assigned));
     assert(edit(MK8_EDIT_BEGIN,2,0)==MK8_EDIT_READY);
     assert(SDL_GetGamepadFromID(spare));
     assert(edit(MK8_EDIT_CLEAR,1,0)==MK8_EDIT_READY);
@@ -710,7 +718,7 @@ static void check_live_editor(void) {
     button(usb,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,true);
     assert(edit(MK8_EDIT_ASSIGN,1,0)==MK8_EDIT_LISTEN);
     button(usb,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,true);
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_LISTEN);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_LISTEN);
     button(usb,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,false);
     button(usb,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,false);
     unsigned tips_before=assignment_tips;
@@ -723,9 +731,9 @@ static void check_live_editor(void) {
     assert(assignment_tips==tips_before+1); // The same chord is still held.
     button(sticks[PRO],SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,false);
     button(sticks[PRO],SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,false);
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_LISTEN);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_LISTEN);
     shoulders(usb);
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY);
     assert(SDL_GetGamepadID(extra_pad[0])==ids[PAIR_L]);
     assert(edit(MK8_EDIT_CANCEL,0,0)==MK8_EDIT_CLOSED);
     assert(!SDL_GetGamepadFromID(spare) && SDL_GetGamepadID(extra_pad[2])==old_p4);
@@ -740,7 +748,7 @@ static void check_live_editor(void) {
     assert(edit(MK8_EDIT_CLEAR_ALL,0,0)==MK8_EDIT_LISTEN);
     shoulders(usb); // First to join takes P1, regardless of USB/SDL enumeration order.
     int row=-1;
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==1);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==1);
     // An interleaved second player must not complete another player's mixed pair.
     for (int reverse=0; reverse<2; reverse++) {
         enum Device devices[4]={PAIR_L,SOLO_R,SOLO_L,PAIR_R};
@@ -748,26 +756,26 @@ static void check_live_editor(void) {
             enum Device dev=devices[reverse ? 3-i : i];
             button(sticks[dev],dev==PAIR_L || dev==SOLO_L ? SDL_GAMEPAD_BUTTON_LEFT_PADDLE1 : SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,true);
         }
-        assert(mk8_edit_view(NULL,&row)==MK8_EDIT_AMBIGUOUS && row==1);
+        assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_AMBIGUOUS && row==1);
         for (int i=0;i<4;i++)
             button(sticks[devices[i]],i%2==0 ? SDL_GAMEPAD_BUTTON_LEFT_PADDLE1 : SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,false);
     }
     // A released first grip cannot pair with a much later press on another person's grip.
     button(sticks[PAIR_R],SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,true);
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_NEED_LEFT && row==1);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_NEED_LEFT && row==1);
     button(sticks[PAIR_R],SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,false);
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==1);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==1);
     button(sticks[PAIR_L],SDL_GAMEPAD_BUTTON_LEFT_PADDLE1,true);
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_NEED_RIGHT && row==1);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_NEED_RIGHT && row==1);
     button(sticks[PAIR_R],SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,true);
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_PAIR_HELD && row==1);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_PAIR_HELD && row==1);
     button(sticks[PAIR_L],SDL_GAMEPAD_BUTTON_LEFT_PADDLE1,false);
     button(sticks[PAIR_R],SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,false);
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==2);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==2);
     shoulders(sticks[SOLO_R]);
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==3);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==3);
     shoulders(sticks[SOLO_L]);
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY);
     assert(SDL_GetGamepadID(pad)==ids[PRO]);
     struct Mk8ControlTips tips;
     mk8_control_tips(false,&tips); assert(tips.source==MK8_TIP_GENERIC && !strcmp(tips.label[MK8_TIP_CONFIRM],"East"));
@@ -791,10 +799,10 @@ static void check_live_editor(void) {
     assert(assignment_tips==tips_before+1 && !strcmp(assignment_tip,"This controller is already assigned to Player 2."));
     button(sticks[PAIR_L],SDL_GAMEPAD_BUTTON_LEFT_PADDLE1,false);
     button(sticks[PAIR_R],SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,false);
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==0);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==0);
     assert(mk8_editor.slots[1][0]==ids[PAIR_L] && mk8_editor.slots[1][1]==ids[PAIR_R]);
     shoulders(usb); // The current row can select its own controller again.
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY && assignment_tips==tips_before+1);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY && assignment_tips==tips_before+1);
     assert(edit(MK8_EDIT_KEYBOARD,1,0)==MK8_EDIT_READY && mk8_assigned_keyboard()==-1);
     assert(edit(MK8_EDIT_SWAP,0,1)==MK8_EDIT_READY);
     mk8_tip_sync(); mk8_control_tips(false,&tips);
@@ -893,12 +901,12 @@ static void check_lan_p2_enrollment(void) {
         Uint64 until=SDL_GetTicks()+2000;
         while (mk8_controller_join_players()!=2 && SDL_GetTicks()<until) pump();
         int row=-1;
-        assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==1 && mk8_controller_join_keyboard());
+        assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==1 && mk8_controller_join_keyboard());
         assert(mk8_editor.slots[0][0]==ids[PRO] && !mk8_editor.slots[1][0]);
         assert(title_pad_seat(ids[SOLO_L])==1 && title_pad_seat(ids[SOLO_R])==2);
         if (apply) {
             title_key(SDL_SCANCODE_RETURN,false); pump();
-            assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY && mk8_assigned_keyboard()<0);
+            assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY && mk8_assigned_keyboard()<0);
         }
         SDL_GamepadButton action=apply ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
         button(sticks[PRO],action,true); button(sticks[PRO],action,false);
@@ -963,6 +971,20 @@ void check_gameinput_title(SDL_JoystickID first, SDL_JoystickID second, uint32_t
     assert(mk8_assigned_keyboard()==0 && title_pad_seat(second)>0);
 }
 
+static void check_eighth_sideways_controller(void) {
+    const unsigned seat = 7;
+    _Static_assert(EXTRA_PADS >= 7, "the test needs an eighth seat");
+    attach(SOLO_L);
+    pump();
+    SDL_JoystickID slots[1 + EXTRA_PADS][2] = {0};
+    slots[seat][0] = ids[SOLO_L];
+    assert(mk8_assign_layout(slots, 0, false));
+    assert(mk8_camera_sideways(seat));
+    assert(!mk8_camera_sideways(seat + 1));
+    detach_title_pad(SOLO_L);
+    assert(!mk8_camera_sideways(seat));
+}
+
 int steam_gamepads_title_test(void);
 int main(int argc, char **argv) {
     style_events[nstyle_events++]=&style_event;
@@ -977,6 +999,9 @@ int main(int argc, char **argv) {
     SDL_JoystickID *physical = SDL_GetJoysticks(&count);
     assert(physical && !count);
     SDL_free(physical);
+    if (!strcmp(argv[2], "eighth-sideways")) {
+        check_eighth_sideways_controller(); SDL_Quit(); return 0;
+    }
     if (!strcmp(argv[2], "lan-claim")) {
         check_lan_claim(argv[1]); SDL_Quit(); return 0;
     }
@@ -1073,7 +1098,7 @@ int main(int argc, char **argv) {
         }
     }
     pump();
-    SDL_JoystickID layout[4][2] = {
+    SDL_JoystickID layout[1 + EXTRA_PADS][2] = {
         {ids[PRO], 0}, {ids[PAIR_L], ids[PAIR_R]}, {ids[SOLO_L], 0}, {ids[SOLO_R], 0}
     };
     if (!strcmp(argv[2],"editor")) {
@@ -1094,7 +1119,7 @@ int main(int argc, char **argv) {
         assert(!SDL_GetHintBoolean(SDL_HINT_JOYSTICK_HIDAPI_COMBINE_JOY_CONS,true));
         assert(SDL_GetGamepadID(pad) == ids[PRO]);
         assert(SDL_GetGamepadID(extra_pad[2]) == ids[SOLO_L]);
-        assert(!SDL_GetGamepadFromID(ids[SOLO_R]));
+        assert(SDL_GetGamepadID(extra_pad[3]) == ids[SOLO_R]);
         assert(mk8_assign_gamepads(layout));
     }
     assert(extra_connected(0) && extra_connected(1) && extra_connected(2));

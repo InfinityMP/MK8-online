@@ -2,9 +2,56 @@
 
 [Index](README.md) · [Português](../../pt-BR/log/controllers.md)
 
+## DualSense USB rumble on Windows ([#365](https://github.com/Vnnc1/MK8-online/issues/365))
+
+The [optional libraries menu in mkw-recomp](https://github.com/adriadam10/mkw-recomp/blob/462e3d9413f8bbac40429b6c5bea4dc00b405e15/runtime/ui/menu/settings_tabs.cpp) informed the opt-in flow. MK8's game supervisor waits until the next game launch. On a supported Windows build with `dualsense_hd = 1`, it verifies `renhdrum/0.8.0/renhdrum.dll` in the launcher data folder and downloads the [pinned release](../THIRD_PARTY.md) only if needed. It keeps a read handle open while the game runs. The runtime receives the absolute path and checks the C ABI. A DLL beside the game executable is ignored.
+
+The in-game reboot keeps the host process alive. Both Controls views distinguish the saved request from the supervisor's verification for the current process. The former survives reboot. Starting the game again from the launcher completes pending setup. The controller tries to open an output on attach or a change to the setting, so missing libraries do not trigger a retry on every effect.
+
+The runtime matches the assigned controller to its WASAPI endpoint by device container. Each worker writes only the two actuator channels. A missing or incompatible endpoint falls back to SDL for that player. The Nintendo path stays independent.
+
+For an opt-in network check, run `cargo test --locked -p mk8-online renhdrum::tests::official_release_and_offline_reuse -- --ignored --exact` on Windows. Set `MK8_TEST_RENHDRUM_DLL` to the verified DLL path to include left/right rendering and speaker silence in `python -m unittest discover -s tests -p test_dualsense_usb.py`. Check first activation, offline reuse, 0% mute, cable reconnect and player assignment on hardware separately.
+
+## Mixed input (#368)
+
+Holding the left face button and pressing Enter reproduced the assertion in #368. The host build cancels the pending gamepad toggle when keyboard navigation takes over. The original snapshot stays intact. The regression also opens a modal during the switch, which clears the window target. The Windows menu regression and Ubuntu input probe pass. The SteamOS performance report remains open.
+
 ## Home/Guide (#351)
 
 Home/Guide opens settings by default. Turn off **Home opens settings** under Controls to leave it to the system. Back + Start and F1 still work. Native tests cover both states and both menus. Chromium checked the three translations and verified that the disabled setting survives a reload.
+
+## 5–8 players with the merged build: scripted race and the game library key — 2026-12-15
+
+On the Intel UHD 620 laptop (fix-chore `2660f6e`), a game library built before the #314 merge had only the runtime half of the port: `[mk8:8p] 335 hooks installed`, but after the "Five to eight players can race using one Nintendo Switch 2 system" screen **OK** returned to the main menu and the controller applet was never called. A full build (54 of 483 units recompiled, 7 min) fixed it: Multiplayer → 8P → OK → 50cc → `[hid] controller support (players 8..8): 8 player(s)` → eight-seat character screen → an eight-view Mario Kart Stadium race. The script: player 1 `400:A, 580:A (Mii picker), 760:DOWN, RIGHT ×6 from 880, 1150:A, 1400:A, 1700:A`, then A held as in the full-cup recipe; players 2–8 (`LARECOMP_INPUT2..8`) only the held A from 1900. Measured from frame 4500 to 9000 at 50cc, 1280×720, no errors in any run:
+
+- default (parallel recording on, 3 threads): 39.2 FPS (p10 34.7);
+- `MK8_PX_RUN=1` alone: no frame is cut (`no cut`), 39.0; with `MK8_PAR_EXEC=2` about half of the frames translate in parallel, 35.9: slower on this 2-core CPU;
+- Video → Frame skipping on: 50.1 (p10 46.9), views correct;
+- four players without `MK8_EIGHT_PLAYERS`: 53.9, port not installed, applet asks for 4.
+
+`toolchain/build.py` keys the game library on the toolchain's Python files, so a launcher update with a changed adapter already builds the library again. `runtime/mk8/eight_players/sites.json` was not part of the key, although both main's generated sites and the runtime's hooks come from it: a change to it alone would have kept the old library beside new hooks. It is now in `guest_input_files()` (`tests/test_eight_players.py`).
+
+## Eight controllers on Windows: RawInput and WGI in 5–8 player mode — 2026-12-07
+
+SDL's default Windows backend reads Xbox-class controllers through XInput, which has four user slots, so with 5–8 players only four such controllers appeared. In eight-player mode (`MK8_EIGHT_PLAYERS`) `mk8_init_window_input` now enables SDL's RawInput backend, which lists every controller, and WGI, which supplies their separate triggers and rumble beyond the four XInput slots. One to four players keep the default backends. `tests/steam_gamepads_harness.c` checks both settings; `tests/test_steam_gamepads.py` and `tests/test_mixed_gamepads.py` pass. Eight virtual DS4 controllers joined and drove eight-player races; physical controllers are still untested.
+
+## 5–8 player local split screen, port of mk8dx-8p (#261) — 2026-12-05
+
+MK8 4.0.1 added 5–8 player split screen on Switch 2 only; on the Switch 1 path MK8-online recompiles, the 5–8 buttons show a "requires Switch 2" dialog. The community mod [mk8dx-8p](https://github.com/LorenzoMorelli/mk8dx-8p) (commit `87856f9`) unlocks it on Switch 1 for the same 4.0.1 main (BID `158C0C7399AABD7BF83795C2EF3484C7`). All 571 instruction words it checks match the imported main; its offsets are main offsets, as in `runtime/mk8/graphics/split_screen.c` (`main+0x86f154`).
+
+The mod's source is vendored in `runtime/mk8/eight_players` and runs inside the recompiled game: its install routine, run against the decompressed main by `tools/eight_players_sites.py`, gives 335 hook sites (185 inline, 150 function hooks, all at function entries) and 491 instruction words. `toolchain/eight_players_gen.py` emits them with the generator's own lifter in a second generation of main, and `toolchain/eight_players.py` merges only the changed lines into the units being compiled, after the other adapters (54 units on 4.0.1, all of them compiled here). On the host, players 2–8 get a controller each (`EXTRA_PADS` 7), with the seat arrays sized to match. `MK8_EIGHT_PLAYERS=1` turns the port on; off, every site runs the original instruction.
+
+The 0.7.0 Windows test installer reached the game's 5–8 player information screen, but the controller worker still rejected requests above four and returned cancellation after **OK**. The worker and internal editor now accept eight seats. The settings UI keeps its four-row API; players 5–8 use the existing text assignment prompt, and the internal name copy is bounded to the four UI rows. The native regression opens an eight-player request at player 5 and checks cancellation and the copy boundary. A complete race with 5–8 physical controllers remains unverified. The mod's licence (GPL-2.0) keeps the port out of public releases until its author agrees. [Port notes](../../../runtime/mk8/eight_players/README.md)
+
+Two enabled-mode Windows reports then exited with `0xc0000409` immediately after the eight-player assignment overlay was accepted. Its renderer iterated eight rows through four-name storage and the six-entry settings pane arrays, eventually passing row objects to the guest text setter and corrupting the state used by the closing animation at `main+0x8adc54`/`main+0x8ae0b8`. The assignment UI now constructs and displays eight native rows, exports all eight device names through a bounded view, and gives every player its own focus, pointer target, actions and swap destination. Rosters above four use 50-unit spacing at 0.82 scale, with the hint and footer moved below the list; the normal two-to-four-player layout retains its original spacing. The native regression checks all eight labels and positions, player 8 actions and swapping, footer Apply and the accepted close, and passes with Clang 18. The launcher also has an **In-game settings → Experimental** toggle that writes `eight_players` and applies `MK8_EIGHT_PLAYERS=1` on launch. Visual inspection and a complete race in a rebuilt Windows game with 5–8 physical controllers are still required.
+
+Two later reports (`1796496585` and `1796496716`) from the same Windows candidate (`de1c25…`, executable `de9a1fa3…`) instead stopped during shared fader/settings construction with `invalid selector object: 0 size=24`, after the eight-player hooks and controller initialization had completed. The runtime requested `L_SettingsRow0`–`L_SettingsRow8`, but the private layout generator still emitted only rows 0–5; the first additional row therefore had no stock text panes. The exact first null field was not logged. The generator now emits rows 1–8 from `cm_L_Scroll_List_01`. The layout regression failed before the change on missing rows 6–8 and now checks their names, template and positions. All 23 selected layout, native settings, eight-player and pointer tests pass with Clang 18, with one optional skip. The original Windows scenario still needs a rebuilt package with regenerated settings assets.
+
+The first visual check of the eight-row screen showed the two-line join hints behind **Cancel**. Compact mode now starts the roster at Y=195 instead of 165 and places the hint at −215 instead of −250, while preserving the 50-unit row pitch, 0.82 row scale and footer at −305. The native regression verifies positive gaps between the scaled roster, the 112-unit double hint at 0.55 scale and the 112-unit footer, and checks the relocated player 1/player 8 pointer targets. Pointer hit-testing derives its top from the same row-position function. Two-to-four-player geometry is unchanged. All 23 focused tests pass with one optional skip; a rebuilt Windows visual retest remains pending.
+
+The 0.7.1 Windows preview still reproduced the overlap with a keyboard assigned to player 1 and the other seats empty. The hint window is top-anchored, so the compact layout now puts its top at Y=−187 and aligns the footer hitbox with the button at Y=−305. Captures at 1280×720 in the five- and eight-player assignment screens showed both lines fully visible above **Cancel**. The native test also checks that the hint area ignores clicks and the bottom of the footer accepts them.
+
+The Windows mixed Joy-Con fixture hung in `mk8_publish_names`. A data breakpoint identified the write: `recompute_extra` stored the sideways-controller flag for player 5 past the four-entry `camera_sideways` array, setting the adjacent controller-name spinlock. The generated array now uses the runtime seat count. The regression assigns a sideways Joy-Con to player 8 and checks the flag after assignment and removal. The Windows mixed-controller suite passed after updating its four-seat discovery assumptions. The runtime-only rebuild reused the verified 4.0.1 guest library.
 
 ## Dead zone without effect on an older build (#238)
 
@@ -227,3 +274,7 @@ Four native tests passed: assignment with an invalid/failing first device, dupli
 **Limits:**
 - **Controllers:** player 1 is the keyboard + the first controller, and each extra controller is the next player. With **keyboard + 1 controller** there is no player 2: both command player 1, and the applet answers 1 player when the game asks for 2. Playing as two requires two physical controllers. A "keyboard is player 1" option is left as a next step.
 - **Not validated:** 3–4 players, Battle and split VS, physical controllers (the test used player 2 scripted through `LARECOMP_INPUT2`), full split GP and audio. `gameplay_verified` remains false.
+
+## Cemuhook / DSU (#377)
+
+The SDL event thread polls a nonblocking loopback socket only for an assigned pad without a native or Steam motion source. Samples expire after 250 ms. Windows and Ubuntu virtual controller tests cover packet validation, units, slot selection and reconnection. Physical steering has not been verified.

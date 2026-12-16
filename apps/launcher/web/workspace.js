@@ -20,6 +20,24 @@
   launcher.className = 'config-module-panel';
   i18n.html(launcher, '<label class="launcher-color-row" for="launcher-color">Esquema de cores<select id="launcher-color"><option value="classic">Clássico</option><option value="blue">Azul</option><option value="light">Claro</option><option value="dark">Escuro</option></select></label><label class="launcher-color-row" for="launcher-corners">Cantos arredondados<input id="launcher-corners" type="checkbox" role="switch"></label>');
   game.after(launcher);
+  const presenceRow = document.createElement('div');
+  i18n.html(presenceRow, '<label class="launcher-color-row" for="launcher-discord">Discord Rich Presence<input id="launcher-discord" type="checkbox" role="switch" aria-describedby="discord-hint" disabled></label><p class="hint" id="discord-hint"></p>');
+  launcher.append(presenceRow);
+  const presence = get('launcher-discord');
+  api('discord-presence').then(({ enabled, available }) => {
+    presence.checked = enabled;
+    presence.disabled = !available && !enabled;
+    i18n.text(get('discord-hint'), available
+      ? 'Mostra o jogo e o tempo de partida no Discord a partir da próxima partida.'
+      : 'Indisponível nesta versão.');
+    presence.onchange = async () => {
+      presence.disabled = true;
+      try { await api('discord-presence', { enabled: presence.checked }); }
+      catch (error) { presence.checked = !presence.checked; notice(error.message, true); }
+      finally { presence.disabled = !available && !presence.checked; }
+    };
+  }).catch(error => notice(error.message, true));
+
   const resetMods = document.createElement('button');
   resetMods.type = 'button';
   resetMods.id = 'nextendo-mods-reset';
@@ -62,8 +80,8 @@
   const subnav = document.createElement('nav');
   subnav.className = 'config-subnav';
   subnav.setAttribute('role', 'tablist');
-  subnav.setAttribute('aria-label', i18n.t('Vídeo, áudio e controles'));
-  i18n.html(subnav, '<button type="button" role="tab" id="config-sub-image" data-config-sub="image" aria-controls="settings-fields">Imagem</button><button type="button" role="tab" id="config-sub-audio" data-config-sub="audio" aria-controls="settings-fields">Áudio</button><button type="button" role="tab" id="config-sub-controls" data-config-sub="controls" aria-controls="settings-fields">Controles</button>');
+  subnav.setAttribute('aria-label', i18n.t('Vídeo, áudio, controles e experimental'));
+  i18n.html(subnav, '<button type="button" role="tab" id="config-sub-image" data-config-sub="image" aria-controls="settings-fields">Imagem</button><button type="button" role="tab" id="config-sub-audio" data-config-sub="audio" aria-controls="settings-fields">Áudio</button><button type="button" role="tab" id="config-sub-controls" data-config-sub="controls" aria-controls="settings-fields">Controles</button><button type="button" role="tab" id="config-sub-experimental" data-config-sub="experimental" aria-controls="settings-fields">Experimental</button>');
   const workspace = document.createElement('div');
   workspace.className = 'config-workspace';
   fields.setAttribute('role', 'tabpanel');
@@ -99,7 +117,13 @@
     aspect: 'Ultrawide amplia a imagem em corridas e batalhas compatíveis com um jogador local.',
     fullscreen: 'Também pode alternar com F11 ou Alt+Enter.',
     camera_distance: 'De 75% a 150% em corridas e batalhas compatíveis com um jogador local. 100% é a distância original.',
-    split_screen_60fps: 'Substitui o limite de 30 FPS ao jogar com 3 ou 4 jogadores. Recomenda-se uma GPU potente.',
+    split_screen_60fps: 'Substitui o limite de 30 FPS ao jogar com 3 a 8 jogadores. Recomenda-se uma GPU potente.',
+    eight_players: 'Ativa a tela dividida local experimental para 5 a 8 jogadores na próxima abertura do jogo.',
+    parallel_record: 'Grava os comandos Vulkan em threads auxiliares e cria os descriptor sets nelas. Já ativo com 5 a 8 jogadores. Desligado com DLSS ou FSR.',
+    prefetch_thread: 'Prepara shaders e pipelines em uma thread própria enquanto o quadro é traduzido. Já ativo com 5 a 8 jogadores.',
+    chunk_submit: 'Envia o quadro à GPU a cada 300 desenhos, para ela começar antes. Já ativo com 5 a 8 jogadores.',
+    occlusion_visible: 'Objetos opacos cuja oclusão ainda não foi medida são desenhados em vez de esperar a GPU. Já ativo com 5 a 8 jogadores.',
+    occlusion_known: 'Decide sem esperar a GPU quando o resultado da oclusão já é conhecido. Já ativo com 5 a 8 jogadores.',
     bloom: 'Cria um halo ao redor de objetos brilhantes.',
     auto_hide_cursor: 'Oculta o cursor parado em tela cheia.',
     home_opens_menu: 'Desligado: o Home fica com o sistema (Steam); Select+Start, F1 e a chave inglesa continuam abrindo as configurações.',
@@ -118,7 +142,8 @@
     movie_audio: 'Reproduz o áudio dos vídeos do jogo.',
     mute_in_background: 'Silencia o jogo quando outra janela está em foco.',
     course_music: 'Desligue para correr só com os efeitos.',
-    rumble_intensity: '0% desliga a vibração. 25% é o padrão para novas instalações.',
+    dualsense_hd: 'Ao ativar, o launcher baixa o RenHDrum do GitHub (~1 MB) na próxima abertura do jogo.',
+    rumble_intensity: '0% desliga a vibração. O padrão é 50% para o DualSense HD via USB e 25% para os demais controles.',
     language: 'Muda o idioma na próxima abertura do jogo.',
     prompts: 'Símbolos Nintendo, Xbox ou PlayStation.',
     stick_deadzone: 'Ignora movimentos pequenos perto do centro dos analógicos.',
@@ -126,7 +151,7 @@
   function enhanceFields() {
     for (const group of get('settings-groups').querySelectorAll('.settings-group')) {
       const first = group.querySelector('[data-key]')?.dataset.key;
-      group.dataset.configSection = first === 'theme' ? 'image' : first === 'volume' ? 'audio' : 'controls';
+      group.dataset.configSection = first === 'theme' ? 'image' : first === 'volume' ? 'audio' : first === 'eight_players' ? 'experimental' : 'controls';
       group.querySelector('h2')?.setAttribute('hidden', '');
       if (group.tagName === 'DETAILS' && !group.querySelector('.binding-help')) {
         const keyboard = first.startsWith('bind_key_');
@@ -274,6 +299,11 @@
     if (assignBinding(value)) event.preventDefault();
   });
   function syncFields() {
+    const hd = byKey('dualsense_hd');
+    const hint = get('config-field-dualsense_hd-hint');
+    if (hd && hint) i18n.text(hint, hd.checked
+      ? 'Se o jogo estiver aberto, escolha Sair do jogo. Inicie pelo launcher para baixar e verificar o RenHDrum do GitHub (~1 MB) se necessário. Se falhar, a vibração padrão continua ativa.'
+      : hints.dualsense_hd);
     for (const button of form.querySelectorAll('.binding-button')) {
       const input = button.previousElementSibling;
       button.textContent = input.selectedOptions[0]?.textContent || input.value;

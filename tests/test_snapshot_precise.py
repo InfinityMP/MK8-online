@@ -35,6 +35,8 @@ typedef struct { VkImage image; VkFormat format; VkImageAspectFlags aspect; } Te
 typedef struct { TexBackend *backend; } NvnTexture;
 static int shadow_all;  // (mk8_shadow_array_written(NULL) calls: every shadow array copy dropped)
 static void mk8_shadow_array_written(VkImage image) { if (!image) shadow_all++; }
+static int mk8hz_on = 0;  /* (px_hazards.py diagnostics: off here) */
+static void mk8hz_snap_inval(int i) { (void)i; }
 '''
 
 CHECKS = '''
@@ -108,7 +110,9 @@ class SnapshotPreciseNativeTests(unittest.TestCase):
             out = Path(folder)
             runtime = prepare_host_sources(ROOT/'upstream/smm2recomp/recomp', out/'host')
             text = (runtime/'nvn/vulkan/exec.c').read_text(encoding='utf-8')
-            block = between(text, 'static NvnTexture *snap_tex[8];', 'typedef struct { NvnTexture *key;')
+            # (the slot arrays are _Thread_local once the parallel translation patches ran: start at the line)
+            start = text.rindex('\n', 0, text.index('NvnTexture *snap_tex[8];')) + 1
+            block = between(text, text[start:text.index('\n', start)], 'typedef struct { NvnTexture *key;')
             source = out/'snap.c'
             source.write_text(FIXTURE + block + CHECKS, encoding='utf-8')
             exe = out/'snap.exe'

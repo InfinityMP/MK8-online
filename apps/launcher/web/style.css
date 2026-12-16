@@ -619,6 +619,7 @@ main > #support > footer { text-align: center; color: var(--muted); font-size: 0
 .online-services { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 #session .online-services button { display:flex; align-items:center; justify-content:center; gap:.55rem; text-align:center; padding:.7rem .8rem; }
 #session .online-services img { flex:none; object-fit:contain; }
+#session .online-services .service-badge { flex:none; padding:.1rem .4rem; border:1px solid var(--accent); border-radius:999px; color:var(--accent); font-size:.65rem; font-weight:700; letter-spacing:.06em; line-height:1.2; }
 .online-panel { display: grid; gap: 1.15rem; padding-inline: clamp(.6rem, 1.6vw, 1.15rem); }
 .online-block + .online-block { padding-top: 1.15rem; border-top: 1px solid var(--line); }
 .online-block h2 { margin-bottom: .4rem; }

@@ -4,6 +4,12 @@
 
 > Translation of the Portuguese file, which remains the reference record. If the two disagree, the Portuguese text and the license files in [docs/licenses](../licenses/) prevail.
 
+## DualSense USB haptics (Windows, optional)
+
+[RenHDrum 0.8.0](https://github.com/trzz1214/RenHDrum/releases/tag/v0.8.0) by Three-Dola translates vibration into left and right actuator signals through its [C API](https://github.com/trzz1214/RenHDrum/tree/0f6875bd193f215271b6f44fe3566211e7615d6d). The Windows launcher fetches the official `renhdrum.dll` only after opt-in. The launcher includes the [MIT license, project notices and Opus BSD license](../licenses/RenHDrum-0.8.0.txt) and writes them to `NOTICES.txt` alongside the cached library.
+
+The pinned Windows x64 release is 1,053,696 bytes with SHA-256 `cbacf4eae2527bda6835b155c5d03da519723dfef4aa0b61d61ac796645c7338`. See the [USB setup guide](GUIDE.md#controllers).
+
 ## Community icons
 
 The launcher sidebar uses the GitHub and Discord marks from Bootstrap Icons 1.11.3. [Project](https://github.com/twbs/icons/tree/v1.11.3) · [MIT license](../licenses/bootstrap-icons-MIT.txt)
@@ -35,6 +41,10 @@ The Play banner is decoded from the player's Mario Kart 8 Deluxe 4.0.1 title art
 Native friends IPC and presence format references: [Nextendo reference emulator](https://git.nextendo.network/NextendoNetwork/Ryujinx-Nextendo/src/commit/95b8be0b486f0321e3667d39a0317f456c37e5af/src/Ryujinx.Horizon/Sdk/Friends/Detail/Ipc/FriendService.cs) and [Nextendo permissions](https://wiki.nextendo.network/developers). The MK8 4.0.1 request and record offsets were independently checked against the local SDK.
 
 The [reference client's account layout](https://git.nextendo.network/NextendoNetwork/Ryujinx-Nextendo/src/commit/95b8be0b486f0321e3667d39a0317f456c37e5af/src/Ryujinx.HLE/HOS/Services/Account/Acc/AccountService/CachedAccountInfo.cs) documents the 0x68-byte Nintendo account record and the country at offset 0x20. MK8-online implements the response in its own account service and reads the signed-in player's country through the existing OAuth session.
+
+## 5–8 player split screen (experimental branch)
+
+`runtime/mk8/eight_players/mk8dx8p.cpp` is the [mk8dx-8p](https://github.com/LorenzoMorelli/mk8dx-8p) mod by LorenzoMorelli, commit `87856f9b5ce6e8043a61af39b4c78acd628694a1`, adapted to run inside the recompiled game (changes marked `MK8-online:`). It is distributed under the [GPL-2.0](../licenses/mk8dx-8p-GPL-2.0.txt); no "or later" notice was found, so the port stays out of public releases until the author agrees to a licence compatible with GPL-3.0-or-later. [Port notes](../../runtime/mk8/eight_players/README.md)
 
 ## Game language codes
 
@@ -306,3 +316,7 @@ Windows process supervision (2026-11-09): [Microsoft — Job Objects](https://le
 Issue #4 diagnosis (2026-11-09): the [official lz4 4.4.5 metadata](https://pypi.org/pypi/lz4/4.4.5/json) distinguish the SHA-256 of the source archive and of the CPython 3.12 Windows x64 wheel. Installation follows pip's documentation on [configuration and PIP_CONFIG_FILE](https://pip.pypa.io/en/stable/topics/configuration/) and [only-binary](https://pip.pypa.io/en/stable/cli/pip_install/#cmdoption-only-binary). Dependency hashes and notices remain preserved.
 
 [CPython 3.12.10 x64 on NuGet](https://www.nuget.org/packages/python/3.12.10), distributed by the CPython maintainers and documented in [Using Python on Windows](https://docs.python.org/3.12/using/windows.html#the-nuget-org-packages). The bootstrap downloads the original package from `api.nuget.org`, SHA-256 `0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8`. Full extraction preserves `tools/LICENSE.txt` and the included notices (Python Software Foundation License and component licenses). The interpreter is not redistributed in the repository.
+
+## Cemuhook / DSU (#377)
+
+The optional motion client follows the [Cemuhook protocol description](https://v1993.github.io/cemuhook-protocol/).

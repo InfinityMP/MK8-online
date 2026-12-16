@@ -14,14 +14,29 @@ import shader_budget
 
 
 @unittest.skipUnless(DEFAULT_COMPILER.is_file(), 'Native compiler required')
+def unwrap_profile(text):
+    """The text with each MK8_DP_CALL(kind, call) replaced by its call."""
+    out, at, mark = [], 0, 'MK8_DP_CALL('
+    while (i := text.find(mark, at)) >= 0:
+        comma = text.index(', ', i)
+        depth, j = 1, comma + 2
+        while depth:
+            depth += {'(': 1, ')': -1}.get(text[j], 0)
+            j += 1
+        out.append(text[at:i] + unwrap_profile(text[comma + 2:j - 1]))
+        at = j
+    return ''.join(out) + text[at:]
+
+
 class ShaderBudgetTests(unittest.TestCase):
     def test_budget_bounds_waits_per_frame(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
             runtime = prepare_host_sources(ROOT/'upstream/smm2recomp/recomp', out)
             execute = (runtime/'nvn/vulkan/exec.c').read_text(encoding='utf-8')
+            plain = unwrap_profile(execute)  # (draw_packets.py wraps calls in MK8_DP_CALL(kind, call))
             for _, new in shader_budget.SITES:
-                self.assertIn(new, execute)
+                self.assertIn(new, plain)
             budget = execute[execute.index('// MK8 (toolchain/shader_budget.py): MK8_SHADER_WAIT_MS'):
                              execute.index('static bool prog_ready(Prog *p) {')]
             source = out/'budget.c'
@@ -40,6 +55,7 @@ class ShaderBudgetTests(unittest.TestCase):
 #include "nvn/nvn.h"
 #include "nvn/vulkan/vk.h"
 void rt_log(const char *fmt, ...) { (void)fmt; }
+#define MK8PX_SHARED() ((void)0)  /* (px_thread_state.py: the shared-state lock of a parallel phase; one thread here) */
 /* the draw's targets: a screen-sized one (redrawn each frame) or a 32x32 probe cube (drawn once) */
 static TexBackend screen_b = {.scalable = true, .mk8_begun = true}, probe_b = {.scalable = false, .mk8_begun = true};
 static NvnTexture screen_t, probe_t;

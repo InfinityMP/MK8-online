@@ -24,7 +24,10 @@ class BcRenderTests(unittest.TestCase):
                 self.assertIn(new, execute)
             # The temporal renderer may capture depth between ending the render
             # pass and copying the colour blocks. Both commands must be outside it.
-            closing = execute.split('static void vk_end_pass_at(int line) {', 1)[1].split('\n}', 1)[0]
+            # (parallel_record.py moves the body into mk8r_end_pass_body, which vk_end_pass_at calls)
+            body = 'static void mk8r_end_pass_body(int line) {'
+            opening = body if body in execute else 'static void vk_end_pass_at(int line) {'
+            closing = execute.split(opening, 1)[1].split('\n}', 1)[0]
             self.assertLess(closing.index('vkCmdEndRendering(vk_cmd());'), closing.index('in_pass = false;'))
             self.assertLess(closing.index('in_pass = false;'), closing.index('mk8_bc_copy_back(vk_cmd());'))
             start = execute.index('// MK8 (toolchain/bc_render.py): colour targets')

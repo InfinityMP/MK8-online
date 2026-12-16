@@ -52,6 +52,8 @@ void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_fatal_trace(void) { abort(); }
 static NvnSync *sync_of(uint64_t guest) { (void)guest; abort(); }
 void backend_prefetch(const uint64_t *handles, int n) { (void)handles; (void)n; }
+bool backend_prefetch_async(const uint64_t *h, int n) { (void)h; (void)n; return false; }  /* (prefetch_thread.py off) */
+void backend_prefetch_join(void) {}
 void backend_execute(uint64_t handle) { (void)handle; abort(); }
 void renderer_prefetch_verify(void) {}
 uint64_t renderer_fence_seq(void) { return 0; }

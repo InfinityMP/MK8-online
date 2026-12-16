@@ -163,6 +163,12 @@ REPORT_NEW = '''            bool reset_samples = r->x[0] == 0x100000001ull;
                         out[1] = ns_to_gpu_ticks(plat_now_ns());
                     }
                 } else {
+                    static int eager = -1;
+                    if (eager < 0) {
+                        const char *mode = getenv("MK8_OCCL_EAGER");
+                        // Keep normal report batching unless an early-submit experiment is requested.
+                        eager = mode && strcmp(mode, "0") != 0;
+                    }
                     vk_end_pass();  // (queries are begun and ended outside render passes: they may span several)
                     VkCommandBuffer qcb = vk_cmd();
                     Mk8Oq *o = &mk8_oq[cur_sub];
@@ -189,6 +195,8 @@ REPORT_NEW = '''            bool reset_samples = r->x[0] == 0x100000001ull;
                         }
                     }
                     pthread_mutex_unlock(&cq_lock);
+                    // Start the query's GPU work without waiting before a later conditional draw needs its exact result.
+                    if (eager) renderer_submit();
                 }
                 break;  // (upstream's CPU-time write below is for the other counters)
             }

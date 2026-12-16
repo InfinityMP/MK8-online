@@ -16,6 +16,8 @@ def prepare(runtime):
     service = service_path.read_text(encoding='utf-8')
     device = device_path.read_text(encoding='utf-8')
     implementation = (Path(__file__).resolve().parents[1]/'runtime/mk8/services/rumble.inc').read_text(encoding='utf-8')
+    header = Path(__file__).resolve().parents[1]/'runtime/mk8/services/dualsense_usb.h'
+    (runtime/'dualsense_usb.h').write_bytes(header.read_bytes())
     marker = 'static SDL_Gamepad *pad;'
     declarations = ('static SDL_Gamepad *mk8_rumble_open(int player, SDL_JoystickID id);\n'
                     'static void mk8_rumble_close(int player, SDL_Gamepad *device);\n'

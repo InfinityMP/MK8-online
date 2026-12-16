@@ -21,7 +21,9 @@ GAME = """
 use std::{env, fs, path::Path, thread, time::Duration};
 fn main() {
     let keys = ["RECOMP_NET_BACKEND", "RECOMP_INFINITY_SERVER", "RECOMP_INFINITY_NAME", "RECOMP_NET_TLS_CA",
-        "RECOMP_NET_ID_TOKEN_FILE", "RECOMP_INFINITY_FRIENDS", "RECOMP_INFINITY_SHOWN"];
+        "RECOMP_NET_ID_TOKEN_FILE", "RECOMP_INFINITY_FRIENDS", "RECOMP_INFINITY_SHOWN",
+        "RECOMP_INFINITY_STATUS", "RECOMP_INFINITY_RACE", "SteamAppId", "SteamGameId",
+        "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1"];
     let told: Vec<_> = keys.iter().map(|k| env::var(k).unwrap_or_default()).collect();
     fs::write("told.tmp", told.join("\n")).unwrap();
     fs::rename("told.tmp", "told.txt").unwrap();
@@ -37,6 +39,7 @@ class FakeInfinity(ThreadingHTTPServer):
         self.calls = []
         self.sign_in = {"state": "waiting"}
         self.presence = None  # (code): what refuses the account
+        self.signed_in = False  # one sign-in at a time, as the Identity Provider takes
         self.taken = {"Taken"}
         self.servers = []
         self.line = 0  # players ahead
@@ -45,6 +48,7 @@ class FakeInfinity(ThreadingHTTPServer):
         self.refused = None
         self.friends = []
         self.shown = []  # what the friends on the server show
+        self.rooms = None  # the rooms the server lists; an older one does not
         self.ends = False  # the sign-in is over
 
     def view(self):
@@ -73,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
         fake = self.server
         if self.path == "/identity/v1/friends":
             if fake.ends:
-                fake.ends = False
+                fake.ends, fake.signed_in = False, False  # the sign-in it ended is free again
                 return self.refuse(401, "PRESENCE_NOT_FOUND")
             return self.answer(200, {"friends": fake.friends, "incoming": [], "outgoing": []})
         if self.path == "/seat/v1/status":
@@ -85,12 +89,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self.server.calls.append(("DELETE " + self.path, self.headers["Authorization"]))
+        if self.path == "/identity/v1/presence":
+            self.server.signed_in = False
         self.answer(204)
 
     def do_PUT(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.calls.append(("PUT " + self.path, (self.headers["Authorization"], body)))
-        self.answer(200, {"friends": self.server.shown}) if self.path.endswith("/presence") else self.answer(204)
+        if self.path.endswith("/presence"):
+            return self.answer(200, {"friends": self.server.shown})
+        if self.path.endswith("/game"):
+            rooms = self.server.rooms
+            return self.answer(404) if rooms is None else self.answer(200, {"known": True, "online": 3, "rooms": rooms})
+        self.answer(204)
 
     def do_POST(self):
         fake = self.server
@@ -118,7 +129,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "presence":
             if fake.presence:
                 self.refuse(403, fake.presence)
+            elif fake.signed_in:
+                self.refuse(409, "NAME_TAKEN")
             else:
+                fake.signed_in = True
                 self.answer(200, {"token": "session", "name": body["name"], "privacyAccepted": True,
                                   "privacyEnforced": False, "privacyVersion": "v1"})
         else:
@@ -150,7 +164,9 @@ class InfinityTests(unittest.TestCase):
         folder = self.folder / name
         env = {key: value for key, value in os.environ.items() if not key.startswith("MK8_NEXTENDO")}
         env.update(MK8_INFINITY_ACCOUNTS=self.fake.url, MK8_INFINITY_DIRECTORY=self.fake.url,
-                   MK8_INFINITY_STORE=str(self.folder / "store"))
+                   MK8_INFINITY_STORE=str(self.folder / "store"),
+                   # What a Steam room leaves in the launcher.
+                   SteamAppId="480", SteamGameId="480", ENABLE_VK_LAYER_VALVE_steam_fossilize_1="1")
         process = subprocess.Popen(
             [os.environ.get("MK8_LAUNCHER_EXE", str(ROOT / "target/release/Launcher.exe")),
              "--headless", "--data-dir", str(folder)], env=env,
@@ -168,6 +184,9 @@ class InfinityTests(unittest.TestCase):
         self.addCleanup(page.close)
         page.goto(self.url)
         page.locator('[data-tab="session"]').click()
+        # Online opens on Steam: Infinity asks nothing of its services until it is chosen.
+        expect(page.locator("#online-steam")).to_have_attribute("aria-pressed", "true")
+        page.locator("#online-infinity").click()
         return page
 
     def post(self, page, path, body):
@@ -305,7 +324,7 @@ class InfinityTests(unittest.TestCase):
             time.sleep(0.05)
 
     @unittest.skipUnless(os.name == "nt", "the stand-in game is prepared for Windows")
-    def test_start_game_goes_where_it_is_missing_something(self):
+    def test_play_on_infinity_is_its_own_button(self):
         def server(name, players, official):
             endpoint = self.fake.url if name == "Free" else f"https://{name.lower()}.example.net"
             return {"name": name, "endpoint": endpoint, "identity": self.fake.url, "players": players, "capacity": 2,
@@ -317,26 +336,27 @@ class InfinityTests(unittest.TestCase):
         self.assertTrue(self.post(page, "/api/mii/create", {"name": "Pilot", "color": 0, "gender": 0})["ok"])
         self.build(folder, infinity=True)
         page.locator('[data-tab="play"]').click()
-        start, name = page.locator("#play-main"), page.locator("#play-server-name")
-        # A new player does not know Infinity yet: nothing about it here.
+        start, play = page.locator("#play-main"), page.locator("#play-infinity")
+        name = page.locator("#play-server-name")
+        # Start game needs no account; without one, Play says nothing about Infinity.
         expect(start).to_be_enabled()
         page.wait_for_function("() => infinityInfo")
         expect(page.locator("#play-server")).to_be_hidden()
 
-        # Without an account: the sign-in. After it: back, with the first official server that has a place.
-        start.click()
-        expect(page.locator("#infinity-login")).to_be_visible()
-        expect(page.locator("#notice")).to_contain_text("Sign in with Discord to play online.")
+        # The sign-in is in Online. After it: back, with the first official server that has a place.
+        page.locator('[data-tab="session"]').click()
         page.locator("#infinity-login").click()
         expect(page.locator("#play")).to_be_visible()
         expect(name).to_have_text("Server: Free (0/2)")
+        expect(play).to_have_text("Play on Infinity")
+        expect(start).to_have_text("Start game")
 
         page.locator('[data-tab="session"]').click()
         page.locator("#infinity-logout").click()
         expect(page.locator("#infinity-login")).to_be_visible()
         page.locator('[data-tab="play"]').click()
         expect(page.locator("#play-server")).to_be_hidden()
-        start.click()
+        page.locator('[data-tab="session"]').click()
         page.locator("#infinity-login").click()
         expect(name).to_have_text("Server: Free (0/2)")
 
@@ -352,7 +372,7 @@ class InfinityTests(unittest.TestCase):
         expect(name).to_have_text("Server: Free (0/2)")
 
         # Signed in: the game starts on it, from the Play page.
-        start.click()
+        play.click()
         self.wait((folder / "user-no-mii/told.txt").is_file)
         expect(start).to_have_text("Stop game")
         self.assertEqual(self.fake.called("tokens")[0], {"aud": self.fake.url})
@@ -372,6 +392,7 @@ class InfinityTests(unittest.TestCase):
         page.locator("#infinity-community summary").click()
         row = page.locator("#infinity-community-servers li")
         entering, start = page.locator("#play-server-name"), page.locator("#play-main")
+        play = page.locator("#play-infinity")
         page.locator("#infinity-login").click()
         # Nobody is sent to a community server they did not choose.
         expect(row.get_by_role("button", name="Use this server")).to_be_enabled()
@@ -388,26 +409,28 @@ class InfinityTests(unittest.TestCase):
 
         page.locator('[data-tab="play"]').click()
         expect(entering).to_have_text("No server selected.")
-        start.click()
+        play.click()
         expect(page.locator("#notice")).to_have_text("Choose a server to play online.")
         row.get_by_role("button", name="Use this server").click()
         expect(entering).to_have_text("Server: Official (0/50)")
 
         self.fake.refused = "QUEUE_FULL"
-        start.click()
+        play.click()
         expect(page.locator("#play-server-error")).to_have_text("The server and its line are full. Try again later.")
         self.fake.refused = None
 
         # In line, out again, in line again, then in.
         self.fake.line = 2
-        start.click()
+        play.click()
         expect(entering).to_have_text("In line for Official: position 2")
         expect(page.locator("#play-server-error")).to_be_hidden()
-        expect(start).to_have_text("Leave the line")
-        start.click()
-        expect(start).to_have_text("Start game")
+        expect(play).to_have_text("Leave the line")
+        expect(start).to_be_disabled()  # the seat's game is the one that starts
+        play.click()
+        expect(play).to_have_text("Play on Infinity")
+        expect(start).to_be_enabled()
         self.wait(lambda: self.fake.called("DELETE /seat/v1/sessions/seat1") == ["Bearer keyseat1"])
-        start.click()
+        play.click()
         expect(entering).to_have_text("In line for Official: position 2")
         # The wait goes on while another page is open.
         page.locator('[data-tab="settings"]').click()
@@ -419,7 +442,9 @@ class InfinityTests(unittest.TestCase):
         expect(row).to_have_text("Official0/50Connected")
         self.assertEqual(self.fake.called("tokens")[0], {"aud": self.fake.url})
         self.assertEqual(self.fake.called("/seat/v1/sessions")[-1], {"identityToken": "for " + self.fake.url})
-        backend, server, name, certificates, ticket, friends, shown = (saves / "told.txt").read_text().split("\n")
+        told = (saves / "told.txt").read_text().split("\n")
+        backend, server, name, certificates, ticket, friends, shown, status, race = told[:9]
+        self.assertEqual(told[9:], ["", "", "", "1"])  # Steam does not take the game for its test application
         self.assertEqual((backend, server, name), ("infinity", "127.0.0.1:44300", "127.0.0.1"))
         self.assertEqual(Path(certificates).read_text(), "a certificate")
         self.assertEqual(Path(ticket).read_text(), "ticket.seat2")
@@ -436,10 +461,22 @@ class InfinityTests(unittest.TestCase):
         self.wait(lambda: self.fake.called(exchanged)[-1] == ("Bearer keyseat2", {"data": room}))
         self.fake.shown = [{"name": "Ana", "data": room}]
         self.fake.friends = [{"name": "Ana", "state": "playing", "game": "deluxekartmp"}, {"name": "Bia", "state": "offline"}]
+        # The server's rooms for the game's menu, and the course this player races on for the server.
+        self.wait(lambda: Path(status).is_file() and Path(status).read_text() == "player\tKart_1\nunlisted\n")
+        self.fake.rooms = [{"yours": True, "code": "54321", "kind": "friend", "state": "racing", "players": 2,
+                            "capacity": 8, "course": 27}]
+        Path(race).write_text("27\n")
+        played = "PUT /seat/v1/sessions/seat2/game"
+        self.wait(lambda: self.fake.called(played)[-1] == ("Bearer keyseat2", {"course": 27}))
+        self.wait(lambda: Path(status).read_text() == "player\tKart_1\nonline\t3\t1\n"
+                  "room\tfriend\tracing\t2\t8\t1\t54321\tMario Kart Stadium\n")
+        Path(race).write_text("0\n")
+        self.wait(lambda: self.fake.called(played)[-1] == ("Bearer keyseat2", {"course": None}))
         self.fake.ends = True
         self.wait(lambda: f"{ana} 2 1 {room} Ana\n" in Path(friends).read_text() and " 0 0 - Bia\n" in Path(friends).read_text(), 60)
 
-        # The server starts again: another seat, and its ticket for the game.
+        # The server starts again: another seat, and its ticket for the game, asked for with the sign-in the friends
+        # hold (the Identity Provider refuses a second one while the game runs).
         self.fake.seat = None
         self.wait(lambda: Path(ticket).read_text() == "ticket.seat3")
         self.wait(lambda: ("Bearer keyseat3", {"data": room}) in self.fake.called(exchanged.replace("seat2", "seat3")))

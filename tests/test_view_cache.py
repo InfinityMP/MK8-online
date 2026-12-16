@@ -24,6 +24,7 @@ class ViewCacheTests(unittest.TestCase):
             source.write_text(r'''
 #include <vulkan/vulkan.h>
 #include <assert.h>
+#define MK8_TEX_GUARD() ((void)0)  /* (texture_threads.py: the textures lock; one thread here) */
 typedef struct { VkImage image; } TexBackend;
 typedef struct { TexBackend *b; uint64_t k1,k2; VkImageView view; } ViewEnt;
 #define VIEW_TAB 32

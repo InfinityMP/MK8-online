@@ -20,6 +20,7 @@ HARNESS = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#define MK8PX_SHARED() ((void)0)  /* (px_thread_state.py: the shared-state lock of a parallel phase; one thread here) */
 static int g_inflight;
 static uint64_t g_frame;
 #define VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU 1

@@ -49,6 +49,8 @@ class PipelineKeyCacheTests(unittest.TestCase):
             hash_function = text[hash_start:text.index('static uint64_t hmix(', hash_start)]
             cache_start = text.index('// pipe_revision covers every ExecState input')
             cache = text[cache_start:text.index('static void draw(CmdRec *r, bool indexed) {', cache_start)]
+            memeq_start = text.index('static inline bool mk8_memeq(')  # (toolchain/translator_memo.py: the cache compares with it)
+            cache = text[memeq_start:text.index('\n}\n', memeq_start) + 3] + cache
             source = out/'pipeline_key_cache.c'
             source.write_text(r'''
 #include <assert.h>

@@ -34,6 +34,8 @@ def prepare(runtime):
            '        extern void mk8_poll_steam_gamepads(void);\n'
            '        mk8_poll_steam_gamepads();\n'
            '#endif\n'
+           '        extern void mk8_poll_dsu(void);\n'
+           '        mk8_poll_dsu();\n'
            '        menu_apply_window_requests(window);')
     insert(runtime/'nvn/vulkan/device.c', '            extern bool input_user_blocked(const SDL_Event *e);',
            '#ifdef _WIN32\n'

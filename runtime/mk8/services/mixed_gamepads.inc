@@ -140,10 +140,11 @@ static void mk8_publish_names(void) {
 
 void mk8_controller_names(uint16_t out[4][80]) {
     SDL_LockSpinlock(&mk8_name_lock);
-    memcpy(out, mk8_slot_names, sizeof mk8_slot_names);
+    _Static_assert(sizeof mk8_slot_names >= 4 * sizeof mk8_slot_names[0], "named rows exceed the seats");
+    memcpy(out, mk8_slot_names, 4 * sizeof mk8_slot_names[0]);  // the four rows the settings page draws
     SDL_UnlockSpinlock(&mk8_name_lock);
     if (!out[0][0]) memcpy(out[0], u"Keyboard", sizeof(u"Keyboard"));
-    for (unsigned i = 1; i <= EXTRA_PADS; i++)
+    for (unsigned i = 1; i < 4; i++)
         if (!out[i][0]) memcpy(out[i], u"Unassigned", sizeof(u"Unassigned"));
 }
 

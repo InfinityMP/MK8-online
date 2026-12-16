@@ -8,10 +8,20 @@
     }
     {
         const Mk8MenuOption &rumble = *mk8_menu_option(MK8_MENU_RUMBLE_INTENSITY);
-        int percent = g_settings.rumble_intensity;
-        if (opt_int(rumble.label, &percent, 0, MK8_RUMBLE_MAX, MK8_RUMBLE_STEP, MK8_RUMBLE_DEFAULT, "%d%%", rumble.help, NULL))
+        int percent = mk8_rumble_slider_percent();
+        if (opt_int(rumble.label, &percent, 0, MK8_RUMBLE_MAX, MK8_RUMBLE_STEP, mk8_rumble_slider_default(), "%d%%", rumble.help, NULL))
             mk8_rumble_set_intensity(percent);
     }
+#ifdef _WIN32
+    {
+        const Mk8MenuOption &hd = *mk8_menu_option(MK8_MENU_DUALSENSE_HD);
+        int requested = __atomic_load_n(hd.toggle, __ATOMIC_RELAXED);
+        const bool verified = g_settings.dualsense_verified;
+        const char *names[] = {mk8_dualsense_value(false, verified), mk8_dualsense_value(true, verified)};
+        if (opt_choice(hd.label, &requested, names, 2, 0, mk8_dualsense_help(requested, verified)))
+            __atomic_store_n(hd.toggle, requested != 0, __ATOMIC_RELAXED);
+    }
+#endif
     {
         const Mk8MenuOption &deadzone = *mk8_menu_option(MK8_MENU_STICK_DEADZONE);
         int percent = mk8_stick_deadzone_percent();

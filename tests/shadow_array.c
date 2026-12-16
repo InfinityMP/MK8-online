@@ -1,6 +1,11 @@
 #include <assert.h>
 #include <string.h>
 #include "nvn/vulkan/vk.h"
+#ifdef MK8_TEX_GUARD  /* (texture_threads.py: the textures lock, never taken by this single-threaded fixture) */
+bool mk8_tex_threaded;
+int mk8_tex_enter(void) { return 0; }
+void mk8_tex_exit(void) {}
+#endif
 
 VkG g_vk;
 static bool rendering = true, format_ok = true;

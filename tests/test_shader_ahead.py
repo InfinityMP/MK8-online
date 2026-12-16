@@ -35,6 +35,7 @@ static int prof = 1;
 static uint64_t cum_exec, cum_wait, cum_draws, cum_submits, cum_prefetch, now;
 static uint64_t SDL_GetTicksNS(void) { return now; }
 static int build_inflight(void) { return 3; }
+static void mk8_dp_frame(uint64_t frame) { (void)frame; }  /* (draw_profile.inc: MK8_DRAW_PROFILE off) */
 ''' + function + r'''
 int main(void) {
     now = 1000000000; vk_prof_frame(1, 0);

@@ -346,6 +346,8 @@ function changedGameSettings() {
   for (const input of $("settings-groups").querySelectorAll("[data-key]")) {
     const { key, kind } = input.dataset;
     const previous = settingsBaseline[key];
+    // Switching USB mode only previews the matching default. Persist actual slider edits.
+    if (key === "rumble_intensity" && input.dataset.automatic === "true") continue;
     if (kind === "volume") {
       if (Number(input.value) !== Math.round(Number(previous) * 100))
         patch[key] = String(Number(input.value) / 100);
@@ -353,7 +355,7 @@ function changedGameSettings() {
     }
     const value = input.type === "checkbox" ? input.checked ? "1" : "0"
       : input.type === "number" ? String(input.valueAsNumber) : input.value;
-    if (value !== previous) patch[key] = value;
+    if (value !== previous || (key === "rumble_intensity" && input.dataset.edited === "true")) patch[key] = value;
   }
   return patch;
 }
@@ -458,6 +460,17 @@ async function loadGameSettings(force = false) {
           input.required = true;
         }
         input.oninput = () => {
+          if (field.key === "rumble_intensity" && input.dataset.automatic === "true") {
+            input.dataset.automatic = "false";
+            input.dataset.edited = "true";
+          }
+          if (field.key === "dualsense_hd") {
+            const slider = grid.querySelector('[data-key="rumble_intensity"]');
+            if (slider?.dataset.automatic === "true") {
+              slider.value = input.checked ? data.dualsense_default : group.fields.find(f => f.key === "rumble_intensity").default;
+              updateRangeValue(slider);
+            }
+          }
           if (input.type === "range") updateRangeValue(input);
           markSettingsDirty();
         };
@@ -572,6 +585,10 @@ async function loadGameSettings(force = false) {
   for (const input of $("settings-groups").querySelectorAll("[data-key]")) {
     if (input.dataset.key === "split_screen_60fps") input.disabled = splitUnsupported;
     else if (input.dataset.key === "bloom") input.disabled = bloomUnsupported;
+    else if (input.dataset.key === "dualsense_hd") {
+      input.disabled = !data.dualsense_hd_supported;
+      input.title = input.disabled ? i18n.t("Atualize a build do jogo no Windows para usar a vibração HD do DualSense.") : "";
+    }
     else if (input.dataset.key === "rumble_intensity") input.disabled = vibrationUnsupported;
     else if (input.dataset.key === "course_music") input.disabled = musicUnsupported;
     else if (input.dataset.key === "stick_deadzone") input.disabled = deadzoneUnsupported;
@@ -579,6 +596,13 @@ async function loadGameSettings(force = false) {
     if (!input.disabled && input.dataset.key in drafts && value === previousSettings[input.dataset.key]) {
       keptDraft = true;
       continue;
+    }
+    if (input.dataset.key === "rumble_intensity") {
+      // Keep the preview with an unsaved USB toggle across a game-exit refresh.
+      if (data.rumble_automatic && input.dataset.automatic === "true" &&
+          "dualsense_hd" in drafts && data.values.dualsense_hd === previousSettings.dualsense_hd) continue;
+      input.dataset.automatic = String(data.rumble_automatic);
+      delete input.dataset.edited;
     }
     if (input.type === "checkbox") input.checked = value !== "0";
     else {
@@ -1388,7 +1412,7 @@ let roomMenu = 0;
 let previousSession = null;
 let lastSteamError = null;
 let steamData = null;
-let onlineService = "infinity";
+let onlineService = "steam";
 function chooseOnline(service) {
   if (service === "nextendo" && $("online-nextendo").disabled) return;
   onlineService = service;
@@ -1413,6 +1437,7 @@ let infinityLoading = false;
 let infinityStage = "idle";
 let infinityShown = "";
 let infinityInfo = null;
+let infinityPending = false;
 let infinityReturn = false; // a sign-in ended: on to the Play page once its server is known
 const infinityOpen = () => !$("session").hidden && onlineService === "infinity";
 // The game starts once a seat is there, whichever page is open meanwhile.
@@ -1471,7 +1496,7 @@ function renderInfinity(info) {
   const servers = info.servers ?? [];
   i18n.text($("infinity-count"), !info.listed ? "Procurando servidores…"
     : !info.servers ? "Não foi possível consultar os servidores."
-    : servers.length ? "" : "Nenhum servidor no ar ainda.");
+    : servers.length ? "" : "Nenhum servidor no ar agora.");
   const play = info.play;
   i18n.text($("infinity-play"), play ? (play.position ? `Na fila de ${play.name}: posição ${play.position}`
     : `Entrando em ${play.name}…`) : info.game ? "Jogo em execução" : "");
@@ -1510,11 +1535,12 @@ function renderInfinity(info) {
   i18n.text($("infinity-community-title"), `Servidores da comunidade (${community.length})`);
   $("infinity-community-servers").replaceChildren(...community.map(row));
 }
-// Which server "Start game" uses, under that button. Nothing without an account: a new player does not know Infinity yet.
+// Which server "Play on Infinity" uses, with that button, under Start game. Nothing without an account: Online has the sign-in.
 function renderPlayServer() {
   const info = infinityInfo;
   const offline = !canStartGame && !gamePid || ctgpOffline || nextendoSupported || steamSession;
-  $("play-server").hidden = !info?.name || offline || !!info.game;
+  // A line being waited in stays in view: its button leaves it.
+  $("play-server").hidden = !info?.play && (!info?.name || offline || !!info.game);
   $("play-server-error").hidden = !info?.play_error || offline;
   if (!info) return;
   i18n.text($("play-server-error"), info.play_error || "");
@@ -1542,7 +1568,7 @@ async function playInfinity() {
   }
   renderInfinity(info);
   if (!info.name || !info.verified) {
-    if (!info.name) notice("Entre com o Discord para jogar online. Para jogar sem conta, use Iniciar offline.");
+    if (!info.name) notice("Entre com o Discord para jogar no Infinity.");
     return openInfinity();
   }
   if (!info.selected) {
@@ -1755,22 +1781,43 @@ let steamSession = false;
 
 function renderStartButton() {
   const stopping = stopRequested?.pid === gamePid && stopRequested.until > Date.now();
-  const entering = !gamePid && infinityInfo?.play;
-  const inLine = entering && entering.position > 0;
-  const text = launchPending || (stopping ? "Encerrando jogo…" : gamePid ? "Parar jogo"
-    : inLine ? "Sair da fila" : entering ? "Iniciando jogo…" : "Iniciar jogo");
+  // While a seat on an Infinity server is being taken, that game is the one that starts.
+  const entering = !gamePid && (infinityPending || !!infinityInfo?.play);
+  const text = launchPending || (stopping ? "Encerrando jogo…" : gamePid ? "Parar jogo" : "Iniciar jogo");
   const start = $("play-main");
   i18n.text(start, text);
-  start.disabled = savingMod || !!launchPending || stopping || (entering && !inLine)
-    || (!gamePid && !inLine && (!canStartGame || modsImporting));
+  start.disabled = savingMod || !!launchPending || stopping || entering || (!gamePid && (!canStartGame || modsImporting));
   playSplit.dataset.running = String(!!gamePid);
-  playSplit.setAttribute("aria-busy", String(!!launchPending || stopping || !!entering && !inLine));
+  playSplit.setAttribute("aria-busy", String(!!launchPending || stopping));
   const optionsDisabled = savingMod || modsImporting || !canStartGame || !!gamePid || !!launchPending || !!entering;
   optionsToggle.hidden = !!gamePid;
   optionsToggle.disabled = $("play-offline").disabled = optionsDisabled;
   if (optionsDisabled) showPlayOptions(false);
+  renderInfinityButton();
   updateSettingsLock();
 }
+// "Play on Infinity", under Start game: its own button, so Start game never needs an account or a server.
+function renderInfinityButton() {
+  const button = $("play-infinity");
+  const entering = !gamePid && infinityInfo?.play;
+  const inLine = entering && entering.position > 0;
+  i18n.text(button, infinityPending || entering && !inLine ? "Iniciando jogo…" : inLine ? "Sair da fila" : "Jogar no Infinity");
+  button.disabled = infinityPending || (entering && !inLine)
+    || (!entering && (savingMod || modsImporting || !canStartGame || !!launchPending));
+  button.setAttribute("aria-busy", String(infinityPending || !!entering && !inLine));
+}
+$("play-infinity").onclick = async () => {
+  showPlayOptions(false);
+  if (infinityInfo?.play) return action(() => infinityCommand("leave"));
+  if (busy || launchPending || infinityPending) return;
+  infinityPending = true;
+  renderStartButton();
+  try { await action(playInfinity); }
+  finally {
+    infinityPending = false;
+    renderStartButton();
+  }
+};
 
 async function playAction(label, fn) {
   if (busy || launchPending) return;
@@ -1792,8 +1839,6 @@ $("play-main").onclick = () => {
       stopRequested = { pid, until: Date.now() + 5000 };
     });
   }
-  if (infinityInfo?.play) return action(() => infinityCommand("leave"));
-  if (!ctgpOffline && !nextendoSupported && !steamSession) return playAction("Iniciando jogo…", playInfinity);
   return playAction("Iniciando jogo…", () => withPilot("play", () => {
     if (!ctgpOffline && nextendoSupported && !nextendoTrusted) return confirmNextendo(startAutoWithFeedback);
     return playAuto();
@@ -2088,7 +2133,7 @@ async function refreshStatus() {
   $("nextendo-unavailable").hidden = available;
   $("nextendo-forget").hidden = available;
   $("nextendo-forget").disabled = !!gamePid || running || status.setup.state === "running" || dlcBusy || miiBusy;
-  if (!available && onlineService === "nextendo") chooseOnline("infinity");
+  if (!available && onlineService === "nextendo") chooseOnline("steam");
   nextendoSupported = available && Boolean(status.nextendo_supported);
   nextendoTrusted = Boolean(status.nextendo_trusted);
   renderPlayServer();

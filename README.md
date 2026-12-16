@@ -30,15 +30,16 @@ MK8-online is an experimental static recompilation of **Mario Kart 8 Deluxe 4.0.
 
 - **Native build:** the game runs as a native Windows or Linux executable, with no emulator.
 - **Guided launcher:** installation, game build, updates, uninstall and diagnostic reports, in English, Brazilian Portuguese and Spanish. Tool jobs inherit the selected launcher language; unsupported languages fall back to English.
-- **Mii creator:** your Mii appears in game portraits, suits, the driver and the minimap. In the preview, the body plays the game's own animations and shows the chosen height and build.
+- **Mii creator:** your Mii appears in game portraits, suits, the driver and the minimap. In the preview, the body plays the game's own animations and shows the chosen height and build. The 3D preview starts when you open the Mii editor. On Linux, if the WebKit page crashes, the launcher reloads once with WebGL off for the rest of that window’s session. Unsaved edits may be lost.
 - **Multiplayer:** Nextendo is unavailable on this branch. **Start game** skips Nextendo sign-in. Use **Online → Infinity**, or **Online → Steam** and LAN Play in the game to race friends.
 - **Graphics:** internal resolution scaling with FSR 1/3/4 and DLSS, anisotropic filtering up to 16x, plus experimental ultrawide and frame generation. Camera distance and ultrawide framing also work in local Team VS, all five local battle modes and Nextendo Worldwide VS with one local driver. The scaled bloom correction also covers the tree lights in Vancouver Velocity. MKTV also keeps its theater lighting after returning from VS races.
 - **Camera selector:** Each local player starts in Third Person. Open kart stats or pause and tilt the right stick left or right to select Third Person, First Person (Vehicle), or First Person (Character). On a sideways Joy-Con, press the stick to advance to the next view. Clicking a player's Camera panel also advances that player's view.
 - **Frame skipping:** Turn this on in Video settings to reuse rendered views when race rendering falls behind. It works in solo and split-screen and defaults to Off.
 - **Fullscreen:** the idle mouse pointer hides by default. Change this in Video settings.
 - **Course music:** turn it off in Audio settings to mute track and Super Star music while keeping sound effects.
-- **Controllers:** SDL gamepads, keyboard, Switch Pro Controller and Joy-Cons, with HD Rumble, motion steering and local split-screen. See the [controller guide](docs/en/GUIDE.md#controllers) for motion steering with Steam Input on Windows. The in-game settings menu offers four native themes and L/R section switching. **Quit** is on the main F1 menu. Home/Guide opens settings by default. Turn off **Home opens settings** under Controls to leave it to the system. Back + Start and F1 still work.
+- **Controllers:** SDL gamepads, keyboard, Switch Pro Controller and Joy-Cons, with HD Rumble, motion steering and local split-screen. See the [controller guide](docs/en/GUIDE.md#controllers) for motion steering with Steam Input on Windows. The in-game settings menu offers four native themes and L/R section switching. **Quit** is on the main F1 menu. Home/Guide opens settings by default. Turn off **Home opens settings** under Controls to leave it to the system. Back + Start and F1 still work. Switching from gamepad to keyboard during menu navigation no longer triggers an ImGui key assertion.
 - **Extra content:** optional Booster Course Pass DLC and an experimental CTGP Deluxe course pack, both from your own files, plus RomFS mods you install yourself (textures, models, music). The launcher defaults to 16 additional CTGP cups with localized course names and console labels.
+- **DSU:** XInput users can add motion from one local DSU server. See the [controller guide](docs/en/GUIDE.md#controllers).
 
 Development builds report the actual and expected DLC file sizes or flag a SHA-256 mismatch when the sizes agree.
 
@@ -80,7 +81,7 @@ The launcher saves your package and key paths automatically in **Game files**.
 If you select an already extracted game folder, use one with the 4.0.1 update applied. The launcher checks its `control.nacp` before preparing the build.
 
 Under **Settings → In-game settings → Controls**, adjust the stick dead zone and rumble intensity or select a binding and press the new input.
-Under **Image**, preview bloom on N64 Rainbow Road and optionally enable 60 FPS for three- or four-player split-screen.
+Under **Image**, preview bloom on N64 Rainbow Road and optionally enable 60 FPS for split-screen with three to eight players. Off, races keep the game's 30 FPS cadence (experimental 5–8-player races alternate views 1–4 and 5–8), which holds full game speed on slower machines. Parallel draw recording remains a test-only prototype, not an enabled gameplay optimization.
 Launcher game settings include short descriptions, lock while the game runs, and refresh from the game when it closes. To delete a saved Mii, select it in **Mii Profile** and confirm using the trash button.
 
 Bring existing 4.0.1 progress over with **Play → Saves → Import save**. Choose the regular game or CTGP Deluxe. [Save import guide](docs/en/GUIDE.md#importing-save-data)

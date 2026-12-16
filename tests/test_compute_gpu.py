@@ -80,12 +80,20 @@ static void renderer_flush(void) {  /* submit, wait (vk_wait_seq writes results 
     mk8_cwg_retire(done_seq);
     mk8_cw_clear();
 }
+static uint64_t submit_seq;  /* (par_exec_run.py tags compute writes with the next submission) */
+#define MK8FL_NOTE() do {} while (0)  /* (flush_causes.py diagnostics: off here) */
 '''
 
 CHECKS = r'''
 #define G(off) (HEAP_BASE + (off))
 static CmdRec r;
-static int waits(bool indexed) { int f = flushes; mk8_cw_before_draw(&r, indexed); return flushes - f; }
+/* (the cases set st's bindings directly: count them as rebound, as CMD_BIND_* does for translator_memo.py) */
+static int waits(bool indexed) {
+#ifdef MK8_CW_BIND_REVS
+    for (int k = 0; k < 7; k++) mk8_cw_bind_rev[k]++;
+#endif
+    int f = flushes; mk8_cw_before_draw(&r, indexed); return flushes - f;
+}
 /* A storing dispatch over sbufs [a, a + n): prepare, run (the "shader" writes value into its copy), finish, mark. */
 static void dispatch(uint64_t a, uint64_t n, uint8_t value, bool store) {
     memset(&st.sbuf, 0, sizeof st.sbuf);
@@ -200,12 +208,15 @@ class ComputeGpuTests(unittest.TestCase):
             text = (runtime/'nvn/vulkan/exec.c').read_text(encoding='utf-8')
             forward = between(text, '// MK8 (toolchain/compute_gpu.py): compute results kept on the GPU', 'static void cq_resolve_done(')
             track = between(text, '// MK8 (toolchain/compute_flush.py): guest memory written', 'static void gpu_read_clear(void) {')
-            impl = between(text, '// ---- MK8 (toolchain/compute_gpu.py): compute results on the GPU', 'static uint32_t gx_tab[')
+            # (thread_local_statics.py makes gx_tab _Thread_local: end at the start of its line)
+            gx = text.rindex('\n', 0, text.index('uint32_t gx_tab[(GMAP_MAX + 1) * 4];')) + 1
+            impl = between(text, '// ---- MK8 (toolchain/compute_gpu.py): compute results on the GPU', text[gx:text.index('\n', gx)])
             readers = between(text, '// MK8: CPU copies at a command boundary', 'static void dispatch_compute(')
             draw = between(text, '// Vertex streams and indices the draw binds in place', 'static void draw(CmdRec *r, bool indexed) {')
             draw = draw.split('// pipe_revision covers every ExecState input read by pipe_key', 1)[0]
             source = out/'cwg.c'
-            source.write_text(FIXTURE + forward + track + impl + readers + draw + CHECKS, encoding='utf-8')
+            revs = '#define MK8_CW_BIND_REVS\n' if 'mk8_cw_bind_rev' in track else ''  # (translator_memo.py's binding revisions)
+            source.write_text(FIXTURE + forward + track + impl + readers + draw + revs + CHECKS, encoding='utf-8')
             exe = out/'cwg.exe'
             env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(ROOT/'local/native-tools/cache'))
             build = subprocess.run([str(DEFAULT_COMPILER), 'cc', '-target', 'x86_64-windows-gnu', '-O2', '-I'+str(DEPS/'include'),

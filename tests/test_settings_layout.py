@@ -201,7 +201,8 @@ class SettingsLayoutTests(unittest.TestCase):
                 self.assertIn(section[12:36].split(b'\0')[0],(b'N_Settings',b'N_SettingsPopup'))
                 self.assertFalse(section[8]&1)
             if b'cm_L_Scroll_List_01\0' in section:
-                rows.append(struct.unpack_from('<f',section,48)[0])
+                rows.append((section[12:36].split(b'\0',1)[0].decode(),
+                             struct.unpack_from('<f',section,48)[0]))
             if b'cm_L_Scroll_List_00\0' in section:
                 headings.append(struct.unpack_from('<f',section,48)[0])
             pos+=size
@@ -209,7 +210,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual([s[12:36].rstrip(b'\0').decode() for s in themed], ['P_Neon','P_Glacier','P_Ember'])
         self.assertTrue(all(not s[8]&1 and len(s)==104 for s in themed))
         self.assertEqual(len({s[84:100] for s in themed}),3)
-        self.assertEqual(rows,[60,0,-60,-120,-180])
+        self.assertEqual(rows,[(f'L_SettingsRow{i}',60-(i-1)*60) for i in range(1,9)])
         self.assertEqual(headings,[150])
         self.assertEqual(depth,0)
         self.assertEqual(result.count(b'cm_L_BackBtn_00\0'),1)

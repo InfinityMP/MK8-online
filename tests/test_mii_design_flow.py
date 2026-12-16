@@ -360,6 +360,33 @@ class MiiDesignFlowTests(unittest.TestCase):
         page.locator('#mii-continue').click()
         expect(page.locator('#mii-workshop-title')).to_have_text('Personalize Teste')
 
+    def test_preview_waits_for_first_mii_visit_and_initializes_once(self):
+        page = self.page
+        page.add_init_script('''(() => {
+            window.stageContexts = 0;
+            const original = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(kind, ...args) {
+                if (this.id === 'mii-stage' && kind.includes('webgl')) {
+                    window.stageContexts++;
+                    return null;
+                }
+                return original.call(this, kind, ...args);
+            };
+        })();''')
+        page.goto('about:blank')
+        page.goto(self.url + '/#play')
+        expect(page.locator('#play')).to_be_visible()
+        expect(page.locator('#mii-continue')).to_be_enabled()
+        self.assertEqual(page.evaluate('window.stageContexts'), 0)
+        page.locator('[data-tab="miis"]').click()
+        expect(page.locator('#mii-status')).to_contain_text('WebGL')
+        attempts = page.evaluate('window.stageContexts')
+        self.assertGreater(attempts, 0)
+        page.locator('[data-tab="play"]').click()
+        page.locator('[data-tab="miis"]').click()
+        expect(page.locator('#miis')).to_be_visible()
+        self.assertEqual(page.evaluate('window.stageContexts'), attempts)
+
     def test_creation_works_without_webgl(self):
         # Issue #149: with no WebGL (GPU blocked / acceleration off in WebView2) the 3D stage threw before the profiles
         # loaded, so "Criar e personalizar" stayed disabled with a valid name.

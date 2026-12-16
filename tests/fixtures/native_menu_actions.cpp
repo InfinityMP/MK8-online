@@ -102,6 +102,15 @@ void gb_install_cancel() {++download_cancels; download=GB_IDLE;}
 
 #include "prepared_actions.inc"
 #include "ui/menu_play.h"
+static Mk8PlaySession play_session;
+void mk8_menu_play_session(Mk8PlaySession *out) { *out=play_session; }
+static void nextendo_game(bool on) {
+#ifdef _WIN32
+    _putenv_s("MK8_NEXTENDO_TEST",on?"1":"0");
+#else
+    setenv("MK8_NEXTENDO_TEST",on?"1":"0",1);
+#endif
+}
 static int native_exits;
 static std::string typed;
 static void menu_keyboard_title(const char *) {}
@@ -158,6 +167,11 @@ static void stock_rows() {
     assert(!native_exits && find_row("Save failed",rev,depth)>=0);
     saved=true; select_row("Yes, quit to Desktop"); assert(native_exits==1);
     mk8_native_rows_open(MENU_ACCOUNT); connection=false; mk8_native_rows_pump(1);
+    read_only("Infinity"); assert(!strcmp(stock_row("Infinity").value,"Offline"));
+    assert(!strcmp(stock_row("Infinity").help,"Use Play on Infinity in the launcher."));
+    play_session.connected=play_session.signed_in=true; strcpy(play_session.username,"Kart_1"); mk8_native_rows_pump(1);
+    read_only("Infinity"); assert(!strcmp(stock_row("Infinity").value,"Kart_1"));
+    play_session={}; nextendo_game(true); mk8_native_rows_pump(1);
     i=find_row("Nextendo",rev,depth); assert(i>=0 && !mk8_native_rows_activate(i,rev,0));
     connection=true; mk8_native_rows_pump(1);
     read_only("Nextendo");

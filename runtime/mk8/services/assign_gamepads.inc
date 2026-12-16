@@ -396,6 +396,7 @@ static bool mk8_startup_layout(const char *layout, const SDL_JoystickID *ids, in
             if (side || *layout != '+') break;
             layout++;
         }
+        if (i >= 3 && !*layout) break;  // four seats (older layouts) or every seat; the rest stay empty
         if (i < EXTRA_PADS && *layout++ != ',') return false;
     }
     return !*layout && mk8_assign_gamepads(slots);

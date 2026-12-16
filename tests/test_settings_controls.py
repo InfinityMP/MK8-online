@@ -25,11 +25,10 @@ class SettingsControlsTests(unittest.TestCase):
             (root/'fixture_quit.inc').write_text(
                 menu[menu.index('static int mk8_quit_choice;'):menu.index('static void tab_about(void) {')],encoding='utf-8')
             subprocess.run([str(DEFAULT_COMPILER),'c++','-std=c++17','-O1','-UNDEBUG','-I'+str(root),'-I'+str(runtime),'-I'+str(imgui),
-                            ROOT/'tests/fixtures/hub_language.cpp',*(imgui/name for name in (
-                                'imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp')),'-o',exe],
+                            ROOT/'tests/fixtures/hub_language.cpp',runtime.parent/'imgui.cpp', *(imgui/name for name in ('imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp')),'-o',exe],
                            env=compiler_env(),check=True)
             subprocess.run([exe,'native-content'],cwd=root,env=dict(os.environ,MK8_SETTINGS_LANGUAGE='en',
-                           MK8_ROMFS_OVERLAY='fixture-mod'),check=True,timeout=15)
+                           MK8_NEXTENDO_TEST='1',RECOMP_INFINITY_STATUS=str(root/'status'),MK8_ROMFS_OVERLAY='fixture-mod'),check=True,timeout=15)
             for lang,back,fps in [('en','Back to game','Show FPS'),('pt-BR','Voltar ao jogo','Mostrar FPS'),
                                   ('es','Volver al juego','Mostrar FPS'),('','Back to game','Show FPS')]:
                 for page,label in [(0,back),(3,fps)]:

@@ -32,6 +32,7 @@ class TexturePoolTests(unittest.TestCase):
             source = out/'pool.c'
             source.write_text(r'''
 #include <pthread.h>
+#define MK8_TEX_GUARD() ((void)0)  /* (texture_threads.py: the textures lock; one thread here) */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>

@@ -34,7 +34,7 @@
         },
         {
           "key": "split_screen_60fps",
-          "label": "60 FPS em tela dividida com 3 ou 4 jogadores",
+          "label": "60 FPS em tela dividida com 3 a 8 jogadores",
           "default": "0",
           "kind": "bool"
         },
@@ -190,6 +190,12 @@
       "title": "Controles e idioma",
       "fields": [
         {
+          "key": "dualsense_hd",
+          "label": "Vibração HD do DualSense (USB)",
+          "default": "0",
+          "kind": "bool"
+        },
+        {
           "key": "rumble_intensity",
           "label": "Intensidade da vibração",
           "default": "25",
@@ -240,6 +246,47 @@
           "label": "Zona morta dos analógicos (%)",
           "default": "10",
           "kind": "stick_deadzone"
+        }
+      ]
+    },
+    {
+      "title": "Experimental",
+      "fields": [
+        {
+          "key": "eight_players",
+          "label": "Tela dividida local para 5–8 jogadores",
+          "default": "0",
+          "kind": "bool"
+        },
+        {
+          "key": "parallel_record",
+          "label": "Gravação de comandos em várias threads",
+          "default": "0",
+          "kind": "bool"
+        },
+        {
+          "key": "prefetch_thread",
+          "label": "Pré-carregamento de shaders em thread própria",
+          "default": "0",
+          "kind": "bool"
+        },
+        {
+          "key": "chunk_submit",
+          "label": "Envio do quadro à GPU em partes",
+          "default": "0",
+          "kind": "bool"
+        },
+        {
+          "key": "occlusion_visible",
+          "label": "Oclusão pendente desenha sem esperar",
+          "default": "0",
+          "kind": "bool"
+        },
+        {
+          "key": "occlusion_known",
+          "label": "Oclusão já conhecida decidida sem esperar",
+          "default": "0",
+          "kind": "bool"
         }
       ]
     },

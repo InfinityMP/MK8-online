@@ -114,7 +114,7 @@ static NvnDescPool *mk8_descriptor_retain(NvnDescPool *p) { assert(!p); return p
 static void mk8_descriptor_release(NvnDescPool *p) { assert(!p); }
 typedef struct { uint32_t op,size; struct Mk8TextureRefs *mk8_textures; } CmdRec;
 #define CMD_END 0
-typedef struct { uint8_t *buf, *calls_only[64]; uint64_t buf_used; } NvnCmdBuf;
+typedef struct { uint8_t *buf, *calls_only[64]; uint64_t buf_used; uint64_t *mk8_callees; } NvnCmdBuf;  // (mk8_callees: toolchain/leaf_lists.py)
 static void mk8_command_buffer_untrack(NvnCmdBuf *cb) { (void)cb; }
 typedef struct { uint64_t x[1]; } Cpu;
 #define NVN(name) void name(Cpu *c)

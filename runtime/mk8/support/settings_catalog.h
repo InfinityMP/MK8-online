@@ -19,6 +19,13 @@ enum { MK8_MENU_VIDEO, MK8_MENU_AUDIO, MK8_MENU_CONTROLS };
 enum { MK8_MENU_ALWAYS, MK8_MENU_ON_RESTART };
 enum { MK8_MENU_TOGGLE, MK8_MENU_CHOICE, MK8_MENU_NUMBER, MK8_MENU_INFO, MK8_MENU_ACTION };
 
+#ifdef _WIN32
+#define MK8_DUALSENSE_FIELD(T) \
+    T(DUALSENSE_HD, CONTROLS, "DualSense HD Rumble (USB)", dualsense_hd, false, ALWAYS, "Downloads RenHDrum on launch (~1 MB).")
+#else
+#define MK8_DUALSENSE_FIELD(T)
+#endif
+
 // Ordered like the Native pages. Other renderers can group the same options differently.
 #define MK8_MENU_FIELDS(T,C,S) \
     C(ASPECT, VIDEO, "Aspect ratio", aspect, aspects, NULL, 1, ALWAYS, "Up to 32:9 in supported single views.") \
@@ -47,6 +54,7 @@ enum { MK8_MENU_TOGGLE, MK8_MENU_CHOICE, MK8_MENU_NUMBER, MK8_MENU_INFO, MK8_MEN
     C(LANGUAGE, CONTROLS, "Game language", language, g_language_names, NULL, LANG_AUTO, ON_RESTART, "Applies after restarting the game.") \
     C(PROMPTS, CONTROLS, "Button icons", prompts, prompts, NULL, PROMPTS_AUTO, ALWAYS, "Choose controller button icons.") \
     S(RUMBLE_INTENSITY, CONTROLS, "Rumble intensity", NUMBER, "0% turns rumble off for all players.") \
+    MK8_DUALSENSE_FIELD(T) \
     S(STICK_DEADZONE, CONTROLS, "Stick dead zone", NUMBER, "Ignore small analog stick movements.") \
     T(HOME_OPENS_MENU, CONTROLS, "Home opens settings", home_opens_menu, true, ALWAYS, "When off, use Select+Start instead.") \
     S(DEVICE, CONTROLS, "Mapping device", CHOICE, "Choose bindings to edit.") \

@@ -146,7 +146,11 @@ class TranslationCacheTests(unittest.TestCase):
             self.assertNotIn('= maxwell_translate(', execute)
             self.assertEqual(execute.count('= mk8_translate_lookup('), 4)
             self.assertEqual(execute.count('maxwell_gmem_size = HEAP_MAX;'), 1)
-            self.assertIn('void vk_exec_init(void) {\n    maxwell_gmem_base = HEAP_BASE;', execute)
+            # (set where the executor starts, ahead of any translation; draw_profile reads its switch first)
+            init = execute[execute.index('void vk_exec_init(void) {\n'):]
+            init = init[:init.index('\n}\n')]
+            self.assertIn('\n    maxwell_gmem_base = HEAP_BASE;\n', init)
+            self.assertNotIn('translate', init[:init.index('maxwell_gmem_base = HEAP_BASE;')])
             self.assertNotIn('maxwell_gmem_size =', (runtime/'nvn/vulkan/ahead.c').read_text(encoding='utf-8'))
             harness = out/'harness.c'
             harness.write_text(HARNESS, encoding='utf-8')

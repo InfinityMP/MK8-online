@@ -7,6 +7,20 @@ ENTRY = 'void f_70003cd5c8(Cpu *c) {\n'
 BOUNDARY = ('    if (COND_NE(c)) { goto L_70003cd688; }\n'
             '    { uint64_t ea = c->x[8] + 0x4230ull; uint64_t v = LD64(ea); c->x[9] = (uint64_t)(v); }\n')
 HOOK = '    if (COND_NE(c) || mk8_split_race_full_speed()) { goto L_70003cd688; }\n'
+HALF_INTERVAL = ('    c->x[9] = (uint32_t)(0u | 0x2ull);\n'
+                 '    { uint64_t ea = c->x[8] + c->x[10]; ST8(ea, (uint32_t)c->x[9]); }\n')
+FULL_INTERVAL = ('    c->x[9] = (uint32_t)(0u | 0x1ull);\n'
+                 '    { uint64_t ea = c->x[8] + c->x[11]; ST8(ea, (uint32_t)c->x[9]); }\n')
+EXTRA_VIEWS = '''static void mk8_split_set_wide_phases(uint64_t renderer, _Bool alternating) {
+    const uint32_t count = LD32(renderer + 0x4228);
+    if (count <= 4 || count > 8) return;
+    const uint64_t groups = LD64(renderer + 0x4230);
+    // In wide split screen, render players 1–4 and 5–8 on alternating frames.
+    for (uint32_t view = 0; view < count; ++view) {
+        ST8(groups + view * 0x410 + 0x409, alternating ? view / 4 : 0xff);
+    }
+}
+'''
 SCHEDULER_UNIT = 'main_237.c'
 SCHEDULER_SHA256 = '884ce0e95ae1c0aab8c0bec615372c54b31743d37ca919a3ec438855962766eb'
 SCHEDULER_ENTRY = 'void f_7000afecc8(Cpu *c) {\n'
@@ -69,6 +83,12 @@ def patch(text, unit=UNIT):
     if unit == BLOOM_UNIT:
         function = function.replace(entry, entry + '    const uint64_t bloom_owner = c->x[0];\n')
     declarations = '_Bool mk8_split_race_full_speed(void);\n'
+    if unit == UNIT:
+        for marker, alternating in ((HALF_INTERVAL, 1), (FULL_INTERVAL, 0)):
+            if function.count(marker) != 1:
+                raise ValueError('Split-screen view phase commit boundary changed')
+            function = function.replace(marker, marker + f'    mk8_split_set_wide_phases(c->x[8], {alternating});\n')
+        declarations += EXTRA_VIEWS
     return text[:start] + declarations + function + text[end:]
 
 

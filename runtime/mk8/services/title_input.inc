@@ -80,15 +80,15 @@ static void mk8_title_choose(SDL_JoystickID left, SDL_JoystickID right) {
         mk8_title_pending.right = right;
         return;
     }
-    SDL_JoystickID slots[4][2];
+    SDL_JoystickID slots[1 + EXTRA_PADS][2];
     int keyboard = mk8_assigned_keyboard(), vacancy = -1;
-    for (unsigned i = 0; i < 4; ++i) {
+    for (unsigned i = 0; i <= EXTRA_PADS; ++i) {
         SDL_Gamepad *primary = *mk8_primary_slot(i);
         slots[i][0] = primary ? SDL_GetGamepadID(primary) : 0;
         slots[i][1] = mk8_partner[i] ? SDL_GetGamepadID(mk8_partner[i]) : 0;
     }
     bool move_keyboard = left && keyboard == 0 && !slots[0][0];
-    for (int i = 0; i < 4 && left; ++i) {
+    for (int i = 0; i <= EXTRA_PADS && left; ++i) {
         bool primary = slots[i][0] == left || (right && slots[i][0] == right);
         bool partner = slots[i][1] == left || (right && slots[i][1] == right);
         if (partner) slots[i][1] = 0;
@@ -102,7 +102,7 @@ static void mk8_title_choose(SDL_JoystickID left, SDL_JoystickID right) {
         if (keyboard > 0 && !slots[keyboard][0]) vacancy = keyboard;
         keyboard = 0;
     } else if (keyboard == 0) keyboard = -1;
-    if (vacancy < 0) for (int i = 1; i < 4; ++i)
+    if (vacancy < 0) for (int i = 1; i <= EXTRA_PADS; ++i)
         if (!slots[i][0] && i != keyboard && !(mk8_reserved_seats & (1u << i))) { vacancy = i; break; }
     if (move_keyboard) keyboard = vacancy;
     if (vacancy >= 0 && slots[0][0]) memcpy(slots[vacancy], slots[0], sizeof slots[0]);
@@ -259,7 +259,7 @@ static void mk8_title_hid(unsigned player, uint64_t *buttons, int32_t *lx, int32
     }
     if (!player && atomic_load(&mk8_applet_suppressed))
         *buttons &= ~atomic_fetch_and(&mk8_applet_suppressed,*buttons);
-    static _Atomic uint64_t held[4];
+    static _Atomic uint64_t held[1 + EXTRA_PADS];
     int state = mk8_title_state;
     if (state == MK8_LAN_ACCEPTED || state == MK8_TITLE_ARMED) state = MK8_TITLE_OFF;
     int32_t *axes[4] = {lx, ly, rx, ry};

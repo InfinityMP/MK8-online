@@ -17,8 +17,9 @@ bool mk8_auto_lan_requested(void);
 
 static const char *const symbol_names[]={"A","B","X","Y","L","R","ZL","ZR","SL","SR","Plus","Minus","DL","DR","DT","DB"};
 enum { SYMBOL_COUNT=sizeof symbol_names/sizeof *symbol_names };
+enum { CONTROLLER_MAX_ROWS=8 };
 typedef struct {
-    uint64_t page, mount, root, labels[SETTINGS_VISIBLE+1], values[SETTINGS_VISIBLE+1], rows[SETTINGS_VISIBLE+1];
+    uint64_t page, mount, root, labels[CONTROLLER_MAX_ROWS+1], values[CONTROLLER_MAX_ROWS+1], rows[CONTROLLER_MAX_ROWS+1];
     uint64_t hint, hint_second, hint_plate, hint_single, hint_double, keycaps[4], key_labels[4], action_labels[4];
     uint64_t join_buttons[4], join_plus[2], symbol_help, symbol_dialog, symbol_parts[5][SYMBOL_COUNT], shown_symbols[5];
     uint64_t title_label, scrollbar, dialog, dialog_buttons[2], dialog_animations[2], dialog_labels[3];
@@ -82,6 +83,12 @@ enum ControllerPanel { PLAYERS, ROW_ACTIONS, SWAP_TARGET };
 static enum ControllerPanel controller_panel;
 static int action_player;
 static bool controller_cancelled;
+static int controller_count(void) { return controller_panel==ROW_ACTIONS ? 4 : (int)controller_rows; }
+static bool controller_compact(void) { return controller_panel!=ROW_ACTIONS && controller_rows>4; }
+static int controller_row_y(int row) { return (controller_compact() ? 195-row*50 : 145-row*70); }
+// Leave room for both rows of join instructions above the compact roster footer.
+static int controller_hint_y(void) { return controller_compact() ? -187 : -115; }
+static int controller_footer_y(void) { return controller_compact() ? -305 : -246; }
 static uint64_t controller_previous;
 
 uint64_t mk8_controller_p1_navigation(void);
@@ -213,6 +220,8 @@ static unsigned race_scene_players(uint64_t manager, bool *camera_supported) {
                        (kind==3 && LD32(rules+0xc)<=4 && LD8(rules+0x27)<=1));
     return players;
 }
+
+#include "infinity_race.h"
 
 bool mk8_settings_shared_race(void) { return atomic_load(&race_players) >= 2; }
 bool mk8_settings_solo_race(void) { return atomic_load(&race_players) == 1; }
@@ -928,8 +937,8 @@ static void paint(Cpu *c) {
     }
     const char *category_name=options && !quit ? mk8_menu_label(mk8_menu_language(),mk8_menu_groups[category_groups[category]]) : NULL;
     const char *heading=menu_level==MENU_HOME ? mk8_menu_text(mk8_menu_language(),"Menu","Menu","Menú") :
-        mk8_menu_label(mk8_menu_language(),mk8_menu_pages[play ? MENU_PLAY : quit ? MENU_EXIT : MENU_SETTINGS]);
-    if(rooms) heading=mk8_menu_label(mk8_menu_language(),menu_level==MENU_ROOM_DETAILS ? mk8_nx_room : mk8_nx_views[menu_level==MENU_FRIENDS]);
+        mk8_menu_label(mk8_menu_language(),mk8_menu_page(play ? MENU_PLAY : quit ? MENU_EXIT : MENU_SETTINGS));
+    if(rooms) heading=mk8_menu_label(mk8_menu_language(),menu_level==MENU_ROOM_DETAILS ? mk8_online_label(mk8_nx_room) : mk8_nx_views[menu_level==MENU_FRIENDS]);
     if(panes->title_label) text(c,panes->title_label,heading);
     uint64_t shown_revision=mk8_settings_values_revision();
     unsigned count=options ? option_count() :
@@ -946,6 +955,11 @@ static void paint(Cpu *c) {
     visible(c,panes->root,"L_SettingsRow0",category_name || play || rooms);
     if(category_name) text(c,panes->values[0],category_name);
     call(c,((!play && !rooms && focus==0) || (rooms && service_header)) ? 0x700044ed20ull : 0x700044ee50ull,panes->rows[0],1,0,0,0);
+    // The layout has more rows, with placeholder text, for the controller page of 5-8 players.
+    for(unsigned i=SETTINGS_VISIBLE+1;i<=CONTROLLER_MAX_ROWS;i++) {
+        char name[32]; snprintf(name,sizeof name,"L_SettingsRow%u",i);
+        visible(c,panes->root,name,false);
+    }
     for (unsigned i=1;i<=SETTINGS_VISIBLE;i++) {
         char name[32]; snprintf(name,sizeof name,"L_SettingsRow%u",i);
         bool shown=offset+i<=count; visible(c,panes->root,name,shown);
@@ -960,9 +974,9 @@ static void paint(Cpu *c) {
             Mk8MenuLabel label;
             if(play) {
                 enum PlayAction action=play_actions[index];
-                label=action==PLAY_RESUME ? mk8_play_back : action==PLAY_NEXTENDO ? mk8_play_open_nextendo :
+                label=action==PLAY_RESUME ? mk8_play_back : action==PLAY_NEXTENDO ? mk8_online_label(mk8_play_open_online) :
                     mk8_menu_launcher_actions[action-PLAY_MII].label;
-            } else label=mk8_menu_pages[mk8_home_pages[index]];
+            } else label=mk8_menu_page(mk8_home_pages[index]);
             text(c,panes->labels[i],mk8_menu_label(mk8_menu_language(),label)); text(c,panes->values[i],"");
             row_ink(panes->labels[i],true);
             call(c,index==focus ? 0x700044ed20ull : 0x700044ee50ull,panes->rows[i],1,0,0,0);
@@ -1174,14 +1188,18 @@ bool mk8_controller_pointer(int x,int y,int action) {
     if (action==1) controller_mouse_down=true;
     if (action==2 && !atomic_exchange(&controller_mouse_down,false)) return false;
     if (!controller_focused) return true;
-    int hit=-1;
-    if(x>=200 && x<=1080 && y>=185 && y<=455 && (y-185)%70<=60) hit=(y-185)/70;
-    if (controller_required && y>=561 && y<=651) {
+    int hit=-1, count=controller_count(), cancel=count;
+    int row_top=330-controller_row_y(0), pitch=controller_compact() ? 50 : 70;
+    int row_height=controller_compact() ? 45 : 60;
+    if(x>=200 && x<=1080 && y>=row_top && y<row_top+count*pitch && (y-row_top)%pitch<=row_height) hit=(y-row_top)/pitch;
+    int footer_center=360-controller_footer_y();
+    int footer_top=footer_center-45, footer_bottom=footer_center+45;
+    if (controller_required && y>=footer_top && y<=footer_bottom) {
         // Keep a press on Cancel from confirming OK if the last player joins before release.
-        if (x>=482 && x<=798) hit=controller_ready_button ? 5 : 4;
-    } else if (y>=561 && y<=651) {
-        if (x>=282 && x<=598) hit=4;
-        if (x>=682 && x<=998) hit=5;
+        if (x>=482 && x<=798) hit=controller_ready_button ? cancel+1 : cancel;
+    } else if (y>=footer_top && y<=footer_bottom) {
+        if (x>=282 && x<=598) hit=cancel;
+        if (x>=682 && x<=998) hit=cancel+1;
     }
     controller_hover=hit;
     if (action==1) controller_armed=hit;
@@ -1347,16 +1365,17 @@ static void menu_cursor(Cpu *c,bool show) {
 }
 
 static void controller_highlight(Cpu *c) {
-    bool footer=controller_focus>=4;
-    for(unsigned i=0;i<4;i++)
-        call(c,controller_focus==(int)i ? 0x700044ed20ull : 0x700044ee50ull,panes->rows[i+1],1,0,0,0);
+    int count=controller_count();
+    bool footer=controller_focus>=count;
+    for(int i=0;i<count;i++)
+        call(c,controller_focus==i ? 0x700044ed20ull : 0x700044ee50ull,panes->rows[i+1],1,0,0,0);
     for(unsigned i=0;i<2;i++) {
-        animation_frame(c,panes->dialog_animations[i],0,controller_focus==(int)i+4 ? 2 : 0);
+        animation_frame(c,panes->dialog_animations[i],0,controller_focus==(int)i+count ? 2 : 0);
         // Apply the OnOff pose now, including the neutral colors after the previous Decide pulse.
         call(c,0x70008ae0b8ull,panes->dialog_buttons[i],0,0,0,0);
     }
-    position_cursor(c,footer && !controller_required ? (controller_focus==4 ? -200 : 200) : 0,
-                    footer ? -246 : 145-controller_focus*70,!footer);
+    position_cursor(c,footer && !controller_required ? (controller_focus==count ? -200 : 200) : 0,
+                    footer ? controller_footer_y() : controller_row_y(controller_focus),!footer);
 }
 
 static bool controller_listening(enum Mk8EditState state) {
@@ -1369,22 +1388,22 @@ static void controller_step(Cpu *c,enum Mk8EditState state,int listening) {
     controller_previous=held;
     if (atomic_exchange(&controller_resync,false) || !controller_focused) return;
     bool enrolling=controller_listening(state);
-    int old=controller_focus, count=controller_panel==ROW_ACTIONS ? 4 : (int)controller_rows;
+    int old=controller_focus, count=controller_count(), cancel=count;
     int hover=atomic_exchange(&controller_hover,-2), click=atomic_exchange(&controller_click,-1);
     if(hover>=0 && hover<count && !enrolling) controller_focus=hover;
-    if(hover==4 || (hover==5 && controller_panel!=SWAP_TARGET)) controller_focus=hover;
-    if (hover==-1 && controller_focus>=4) controller_focus=0;
-    if (edge&(1ull<<13)) controller_focus=controller_focus>=4 ? count-1 : controller_focus>0 ? controller_focus-1 : 0;
-    if ((edge&(1ull<<15)) && controller_focus<4)
-        controller_focus=controller_focus+1<count ? controller_focus+1 : 4;
-    if (edge&(1ull<<12)) controller_focus=4;
-    if ((edge&(1ull<<14)) && controller_panel!=SWAP_TARGET) controller_focus=5;
-    if(enrolling && controller_focus<4) controller_focus=listening>=0 && listening<count ? listening : 0;
+    if(hover==cancel || (hover==cancel+1 && controller_panel!=SWAP_TARGET)) controller_focus=hover;
+    if (hover==-1 && controller_focus>=cancel) controller_focus=0;
+    if (edge&(1ull<<13)) controller_focus=controller_focus>=cancel ? count-1 : controller_focus>0 ? controller_focus-1 : 0;
+    if ((edge&(1ull<<15)) && controller_focus<cancel)
+        controller_focus=controller_focus+1<count ? controller_focus+1 : cancel;
+    if (edge&(1ull<<12)) controller_focus=cancel;
+    if ((edge&(1ull<<14)) && controller_panel!=SWAP_TARGET) controller_focus=cancel+1;
+    if(enrolling && controller_focus<cancel) controller_focus=listening>=0 && listening<count ? listening : 0;
     if(click>=0 && click<count && !enrolling) controller_focus=click;
-    if(click==5 && controller_panel==SWAP_TARGET) click=-1;
-    if(click>=4) controller_focus=click;
-    bool confirm=(edge&1) || (click>=0 && (click<count || click>=4));
-    bool back=(edge&2) || (confirm && controller_focus==4);
+    if(click==cancel+1 && controller_panel==SWAP_TARGET) click=-1;
+    if(click>=cancel) controller_focus=click;
+    bool confirm=(edge&1) || (click>=0 && (click<count || click>=cancel));
+    bool back=(edge&2) || (confirm && controller_focus==cancel);
     bool staged=false;
     if(back) {
         if(enrolling) {
@@ -1393,16 +1412,16 @@ static void controller_step(Cpu *c,enum Mk8EditState state,int listening) {
         } else if(controller_panel!=PLAYERS) {
             controller_panel=PLAYERS; controller_focus=action_player;
         } else {
-            controller_focus=4; controller_cancelled=mk8_edit_command(MK8_EDIT_CANCEL,0,0);
+            controller_focus=cancel; controller_cancelled=mk8_edit_command(MK8_EDIT_CANCEL,0,0);
         }
     } else if(state!=MK8_EDIT_PENDING && !controller_cancelled) {
         if(enrolling) {
-            if(confirm && controller_focus==5 && listening>=0) {
+            if(confirm && controller_focus==cancel+1 && listening>=0) {
                 staged=mk8_edit_command(MK8_EDIT_KEYBOARD,listening,0); controller_focus=listening;
             }
         } else if(controller_panel==ROW_ACTIONS && confirm) {
             static const enum Mk8EditCommand actions[]={MK8_EDIT_ASSIGN,MK8_EDIT_KEYBOARD,MK8_EDIT_SWAP,MK8_EDIT_CLEAR};
-            enum Mk8EditCommand cmd=controller_focus==5 ? MK8_EDIT_CLEAR_ALL : actions[controller_focus];
+            enum Mk8EditCommand cmd=controller_focus==cancel+1 ? MK8_EDIT_CLEAR_ALL : actions[controller_focus];
             controller_panel=cmd==MK8_EDIT_SWAP ? SWAP_TARGET : PLAYERS;
             controller_focus=action_player;
             if(cmd!=MK8_EDIT_SWAP) staged=mk8_edit_command(cmd,action_player,0);
@@ -1413,7 +1432,7 @@ static void controller_step(Cpu *c,enum Mk8EditState state,int listening) {
             }
         } else if(controller_panel==PLAYERS) {
             if(edge&(1ull<<11)) staged=mk8_edit_command(MK8_EDIT_CLEAR_ALL,0,0);
-            else if(confirm && controller_focus==5) mk8_edit_command(MK8_EDIT_APPLY,0,0);
+            else if(confirm && controller_focus==cancel+1) mk8_edit_command(MK8_EDIT_APPLY,0,0);
             else if(controller_focus<count) {
                 action_player=controller_focus;
                 if(click>=0) { controller_panel=ROW_ACTIONS; controller_focus=0; }
@@ -1424,8 +1443,8 @@ static void controller_step(Cpu *c,enum Mk8EditState state,int listening) {
         }
     }
     if(staged) menu_sound(c,0x7000ed87bfull);
-    if((click>=4 || back) && (staged || (back && !controller_cancelled && controller_panel==PLAYERS))) {
-        animation_play(c,panes->dialog_animations[click==5],2,1);
+    if((click>=cancel || back) && (staged || (back && !controller_cancelled && controller_panel==PLAYERS))) {
+        animation_play(c,panes->dialog_animations[click==cancel+1],2,1);
     }
     if(old!=controller_focus) {
         controller_highlight(c);
@@ -1436,7 +1455,7 @@ static void controller_step(Cpu *c,enum Mk8EditState state,int listening) {
 static void controller_release(void) {
     controller_press=-1;
     controller_fade_at=0;
-    enum Mk8EditState state=mk8_edit_view(NULL,NULL);
+    enum Mk8EditState state=mk8_edit_view(NULL,0,NULL);
     if(!controller_required && state!=MK8_EDIT_CLOSED && state!=MK8_EDIT_APPLIED) mk8_edit_command(MK8_EDIT_CANCEL,0,0);
     uint64_t held=mk8_controller_p1_navigation();
     suppressed|=raw_buttons|held|((held&0xf000u)<<4);
@@ -1446,8 +1465,8 @@ static void controller_release(void) {
     controller_required=controller_detached=false;
 }
 
-static void controller_labels(Cpu *c, const uint16_t names[4][80],bool refresh) {
-    static uint16_t shown[4][80];
+static void controller_labels(Cpu *c, const uint16_t names[CONTROLLER_MAX_ROWS][80],bool refresh) {
+    static uint16_t shown[CONTROLLER_MAX_ROWS][80];
     for (unsigned i=0;i<controller_rows;i++) {
         if (!refresh && !memcmp(shown[i],names[i],sizeof shown[i])) continue;
         memcpy(shown[i],names[i],sizeof shown[i]);
@@ -1456,7 +1475,7 @@ static void controller_labels(Cpu *c, const uint16_t names[4][80],bool refresh) 
     }
 }
 
-static void controller_draw(Cpu *c,enum Mk8EditState state,int listening,const uint16_t names[4][80],bool refresh) {
+static void controller_draw(Cpu *c,enum Mk8EditState state,int listening,const uint16_t names[CONTROLLER_MAX_ROWS][80],bool refresh) {
     static enum ControllerPanel last_panel;
     static enum Mk8EditState last_state;
     static int previous_player;
@@ -1566,12 +1585,18 @@ static void controller_draw(Cpu *c,enum Mk8EditState state,int listening,const u
         text(c,panes->dialog_labels[2],right);
         visible(c,panes->root,"L_SettingsNo",!controller_required && controller_panel!=SWAP_TARGET);
         static const char *actions[]={"Assign controller","Use keyboard","Swap with player","Clear player"};
-        for(unsigned i=0;i<4;i++) {
+        controller_place(c,find(c,panes->root,"L_SettingsHint"),0,controller_hint_y());
+        controller_place(c,find(c,panes->root,"L_SettingsYes"),controller_required ? 0 : -200,controller_footer_y());
+        controller_place(c,find(c,panes->root,"L_SettingsNo"),200,controller_footer_y());
+        for(unsigned i=0;i<CONTROLLER_MAX_ROWS;i++) {
             char pane[20],label[16];
             snprintf(pane,sizeof pane,"L_SettingsRow%u",i+1);
-            bool used=controller_panel==ROW_ACTIONS || i<controller_rows;
+            bool used=controller_panel==ROW_ACTIONS ? i<4 : i<controller_rows;
             visible(c,panes->root,pane,used);
             if(!used) continue;
+            uint64_t row=find(c,panes->root,pane);
+            controller_place(c,row,0,controller_row_y((int)i));
+            pane_scale(row,controller_compact() ? .82f : 1.f);
             snprintf(label,sizeof label,"Player %u",i+1);
             controller_place(c,panes->labels[i+1],controller_panel==ROW_ACTIONS ? 0 : -245,0);
             text(c,panes->labels[i+1],controller_panel==ROW_ACTIONS ? actions[i] : label);
@@ -1591,8 +1616,8 @@ static void controller_layout(Cpu *c,bool required) {
         if(required) { controller_armed=controller_click=-1; controller_hover=-2; }
         if(!required && !mk8_edit_command(MK8_EDIT_BEGIN,(int)controller_rows,0)) { controller_release(); return; }
     }
-    uint16_t names[4][80]; int listening=-1;
-    enum Mk8EditState state=mk8_edit_view(names,&listening);
+    uint16_t names[CONTROLLER_MAX_ROWS][80]; int listening=-1;
+    enum Mk8EditState state=mk8_edit_view(names,CONTROLLER_MAX_ROWS,&listening);
     bool accepted=state==MK8_EDIT_APPLIED;
     bool pad_back=controller_required && mk8_controller_join_back_pressed();
     bool closing=controller_visible && !controller_detached && (accepted || pad_back ||
@@ -1602,10 +1627,10 @@ static void controller_layout(Cpu *c,bool required) {
         if(controller_press<0) {
             controller_press=controller_required || !accepted ? 0 : 1;
             if(!controller_required || accepted || pad_back)
-                controller_focus=4+controller_press;
+                controller_focus=controller_count()+controller_press;
             controller_highlight(c);
             animation_play(c,panes->dialog_animations[controller_press],2,1);
-            if(controller_focus>=4) call(c,0x7000443320ull,panes->dialog_cursor,0,0,0,0);
+            if(controller_focus>=controller_count()) call(c,0x7000443320ull,panes->dialog_cursor,0,0,0,0);
             // Character selection plays Back when the mandatory applet returns ControllerSupportCanceled.
             if(!required_cancel) menu_sound(c,accepted ? 0x7000ed87bfull : 0x7000ed87cfull);
             if(!controller_required) return;
@@ -1626,10 +1651,11 @@ static void controller_layout(Cpu *c,bool required) {
         // SDL owns enrollment, Apply and Back while the applet's guest worker waits.
         int hover=atomic_load(&controller_hover), click=atomic_exchange(&controller_click,-1);
         bool ready=state==MK8_EDIT_READY;
-        int target=ready || (hover==4 && tips.source==MK8_TIP_KEYBOARD) ? 4 : listening>=0 ? listening : 0;
+        int cancel=controller_count();
+        int target=ready || (hover==cancel && tips.source==MK8_TIP_KEYBOARD) ? cancel : listening>=0 ? listening : 0;
         if(controller_visible && controller_focused && state!=MK8_EDIT_PENDING) {
-            if(click==4 && !ready) mk8_edit_command(MK8_EDIT_CANCEL,0,0);
-            if(click==5 && ready) mk8_edit_command(MK8_EDIT_APPLY,0,0);
+            if(click==cancel && !ready) mk8_edit_command(MK8_EDIT_CANCEL,0,0);
+            if(click==cancel+1 && ready) mk8_edit_command(MK8_EDIT_APPLY,0,0);
         }
         if(target!=controller_focus) {
             controller_focus=target;
@@ -1648,19 +1674,20 @@ static void controller_layout(Cpu *c,bool required) {
     visible(c,panes->root,"L_SettingsDialog",!show);
     visible(c,panes->root,"L_SettingsQuestion",!show);
     visible(c,panes->root,"L_SettingsScroll",false);
-    for(unsigned i=1;i<=SETTINGS_VISIBLE;i++) {
+    for(unsigned i=1;i<=CONTROLLER_MAX_ROWS;i++) {
         char name[24];
         snprintf(name,sizeof name,"L_SettingsRow%u",i);
-        visible(c,panes->root,name,!show || i<=controller_rows);
-        controller_place(c,find(c,panes->root,name),0,show ? 145-(int)(i-1)*70 : 60-(int)(i-1)*60);
-        if(!show) controller_place(c,panes->labels[i],-245,0);
-        if(!show || i>4) continue;
+        uint64_t row=find(c,panes->root,name);
+        visible(c,panes->root,name,show ? i<=controller_rows : i<=SETTINGS_VISIBLE);
+        controller_place(c,row,0,show ? controller_row_y((int)i-1) : 60-(int)(i-1)*60);
+        if(!show) { pane_scale(row,1); controller_place(c,panes->labels[i],-245,0); }
+        if(!show) continue;
         visible(c,panes->rows[i]+0x30,"L_Btn_LR",false);
         call(c,i==1 ? 0x700044ed20ull : 0x700044ee50ull,panes->rows[i],1,0,0,0);
     }
-    controller_place(c,find(c,panes->root,"L_SettingsHint"),0,show ? -115 : -235);
-    controller_place(c,find(c,panes->root,"L_SettingsYes"),show && required ? 0 : -200,show ? -246 : -195);
-    controller_place(c,find(c,panes->root,"L_SettingsNo"),200,show ? -246 : -195);
+    controller_place(c,find(c,panes->root,"L_SettingsHint"),0,show ? controller_hint_y() : -235);
+    controller_place(c,find(c,panes->root,"L_SettingsYes"),show && required ? 0 : -200,show ? controller_footer_y() : -195);
+    controller_place(c,find(c,panes->root,"L_SettingsNo"),200,show ? controller_footer_y() : -195);
     if(show) {
         appear(c,1);
         reveal_pane(c,"N_SettingsPopup",1);
@@ -1761,10 +1788,12 @@ static void finish_play_action(Cpu *c) {
         if(exiting) { exit_from=0; return; }
     } else if(action==PLAY_ENTER) {
         menu_level=MENU_PLAY_ACTIONS; focus=offset=0;
-        play_actions[0]=PLAY_RESUME; play_actions[1]=PLAY_NEXTENDO; play_count=2;
+        mk8_menu_play_session(&play_session); play_checked_at=plat_now_ns();
+        play_actions[0]=PLAY_RESUME; play_count=1;
+        // A game that was not started on Infinity can't join it.
+        if(mk8_menu_nextendo() || play_session.connected) play_actions[play_count++]=PLAY_NEXTENDO;
         for(int i=0;i<MENU_LAUNCHER_ACTION_COUNT;i++)
             if(mk8_menu_launcher_actions[i].available()) play_actions[play_count++]=(enum PlayAction)(PLAY_MII+i);
-        mk8_menu_play_session(&play_session); play_checked_at=plat_now_ns();
     } else if(action==PLAY_LEAVE) {
         menu_level=MENU_HOME; focus=MENU_PLAY; offset=0;
     } else if(action==PLAY_NEXTENDO) {
@@ -1823,7 +1852,7 @@ static void build_widgets(Cpu *c,uint64_t page) {
     uint64_t back_button=attach(c,page,panes->root,"L_SettingsBack");
     panes->back_animation=button_animations(c,back_button);
     panes->back_icon=find(c,back_button,"L_BtnIconB_00");
-    for (unsigned i=0;i<=SETTINGS_VISIBLE;i++) {
+    for (unsigned i=0;i<=CONTROLLER_MAX_ROWS;i++) {
         char name[32]; snprintf(name,sizeof name,"L_SettingsRow%u",i);
         uint64_t obj=call(c,0x70005902d0ull,0x2c8,4,0,0,0); heap(obj,0x2c8);
         memset((void *)(uintptr_t)obj,0,0x2c8);
@@ -2339,6 +2368,7 @@ void mk8_settings_page_frame(uint64_t manager) {
     mk8_title_input_phase(title_input);
     bool camera_supported=false;
     unsigned players=race_scene_players(manager,&camera_supported);
+    infinity_race_report(players!=0);
     if (mk8_camera_menu_enabled() && !update_camera_menu(manager,camera_supported ? players : 0,end)) {
         mk8_camera_menu_publish(0);
         camera_hide_pointers();

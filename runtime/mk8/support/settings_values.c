@@ -171,7 +171,7 @@ static void apply(Request r) {
         return;
     }
     if(r.id==RUMBLE) {
-        int current=g_settings.rumble_intensity;
+        int current=mk8_rumble_slider_percent();
         int next=r.operation==SETTINGS_SET ? r.value : current+MK8_RUMBLE_STEP*r.value;
         if(next<0) next=0;
         if(next>MK8_RUMBLE_MAX) next=MK8_RUMBLE_MAX;
@@ -262,7 +262,7 @@ void mk8_settings_values_sync(void) {
             v->kind=SETTING_NUMBER; v->current=mk8_settings_volume_percent(); v->minimum=MK8_VOLUME_MIN; v->maximum=MK8_VOLUME_MAX;
             snprintf(v->value,sizeof v->value,"%d%%",v->current);
         } else if(v->id==RUMBLE) {
-            v->kind=SETTING_NUMBER; v->current=g_settings.rumble_intensity; v->minimum=0; v->maximum=MK8_RUMBLE_MAX;
+            v->kind=SETTING_NUMBER; v->current=mk8_rumble_slider_percent(); v->minimum=0; v->maximum=MK8_RUMBLE_MAX;
             snprintf(v->value,sizeof v->value,"%d%%",v->current);
         } else if(v->id==MK8_MENU_STICK_DEADZONE) {
             v->kind=SETTING_NUMBER; v->current=mk8_stick_deadzone_percent();
@@ -281,6 +281,13 @@ void mk8_settings_values_sync(void) {
         } else if(o->toggle) {
             v->maximum=1; v->current=__atomic_load_n(o->toggle,__ATOMIC_RELAXED);
             snprintf(v->value,sizeof v->value,v->current ? "On" : "Off");
+#ifdef _WIN32
+            if (v->id==MK8_MENU_DUALSENSE_HD) {
+                bool verified=g_settings.dualsense_verified;
+                snprintf(v->value,sizeof v->value,"%s",mk8_dualsense_value(v->current,verified));
+                snprintf(v->help,sizeof v->help,"%s",mk8_dualsense_help(v->current,verified));
+            }
+#endif
         } else {
             int index=mk8_menu_choice_index(v->id);
             v->maximum=o->count-1;

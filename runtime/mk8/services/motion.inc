@@ -10,6 +10,7 @@ typedef struct {
 } Mk8MotionHistory;
 
 static Mk8MotionHistory mk8_motion_history[1 + EXTRA_PADS];
+_Static_assert(1 + EXTRA_PADS <= MK8_MOTION_SLOTS, "a seat without a motion pose");
 static pthread_mutex_t mk8_motion_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int mk8_motion_slot(uint32_t handle) {

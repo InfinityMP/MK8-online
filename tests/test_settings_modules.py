@@ -35,6 +35,10 @@ class SettingsModulesTests(unittest.TestCase):
         (user/'mk8d.ini').write_text('future_setting = preserve\ntheme = Default\n', encoding='utf-8')
         (user/'save/marker').write_bytes(b'keep-save')
         env = os.environ.copy()
+        if self._testMethodName == 'test_discord_presence_unavailable_without_id':
+            env['MK8_DISCORD_APP_ID'] = '0'  # (turns off the project's default application)
+        else:
+            env.pop('MK8_DISCORD_APP_ID', None)
         if env.get('MK8_TEST_EMBEDDED') == '1':
             env.pop('MK8_WEB_ROOT', None)
         else:
@@ -43,6 +47,7 @@ class SettingsModulesTests(unittest.TestCase):
         self.process = subprocess.Popen([os.environ['MK8_LAUNCHER_EXE'], '--headless', '--data-dir', str(self.local)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        self.addCleanup(self.stop_launcher)  # (also when setUp fails: tearDown would not run, and the launcher stayed)
         deadline = time.monotonic()+20
         while not (self.local/'launcher.json').is_file():
             self.assertIsNone(self.process.poll())
@@ -63,9 +68,16 @@ class SettingsModulesTests(unittest.TestCase):
             self.assertEqual((self.local/'user-no-mii/save/marker').read_bytes(), b'keep-save')
         finally:
             self.page.close()
+
+    def stop_launcher(self):
+        if self.process.poll() is None:
             self.process.terminate()
-            self.process.wait(timeout=10)
-            self.temp.cleanup()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=10)
+        self.temp.cleanup()
 
     def shot(self, name):
         folder = ROOT/'local/screenshots'
@@ -182,6 +194,33 @@ class SettingsModulesTests(unittest.TestCase):
         page.locator('summary').filter(has_text='Asignación del mando').click()
         expect(page.locator('#config-field-bind_pad_a-binding')).to_have_accessible_description(
             'Elige una acción y pulsa el nuevo botón del mando.')
+
+    def test_experimental_eight_players_toggle_saves_and_survives_reload(self):
+        page = self.page
+        toggle = page.locator('#config-field-eight_players')
+        expect(toggle).to_be_hidden()
+        page.locator('#config-sub-experimental').click()
+        expect(toggle).to_be_visible()
+        expect(toggle).to_be_enabled()
+        expect(toggle).not_to_be_checked()
+        expect(page.locator('#settings-groups .settings-group:visible')).to_have_count(1)
+        expect(toggle).to_have_accessible_description(
+            'Ativa a tela dividida local experimental para 5 a 8 jogadores na próxima abertura do jogo.')
+        toggle.check()
+        self.save_settings()
+        ini = self.local/'user-no-mii/mk8d.ini'
+        self.assertIn('eight_players = 1', ini.read_text())
+        self.shot('experimental-eight-players')
+        page.reload()
+        page.locator('#config-sub-experimental').click()
+        expect(toggle).to_be_checked()
+        page.locator('#language').select_option('en')
+        expect(page.locator('#config-sub-experimental')).to_have_text('Experimental')
+        expect(toggle).to_have_accessible_name('5–8 player local split-screen')
+        expect(toggle).to_have_accessible_description(
+            'Enables experimental 5–8 player local split-screen the next time the game opens.')
+        page.locator('#language').select_option('es')
+        expect(toggle).to_have_accessible_name('Pantalla dividida local para 5–8 jugadores')
 
     def save_settings(self):
         # The button also disables while the POST is in flight; reloading then can cancel the save.
@@ -493,6 +532,11 @@ class SettingsModulesTests(unittest.TestCase):
         candidate['split_screen_60fps_supported'] = True
         path.write_text(json.dumps(candidate))
         self.assertTrue(page.evaluate("api('status')")['candidate_stale'])
+        hd = page.locator('#config-field-dualsense_hd')
+        expect(hd).to_be_disabled()
+        self.assertTrue(page.evaluate("""async () => {
+            try { await api('settings', {dualsense_hd:'1'}); return false; }
+            catch (_) { return true; } }"""))
         candidate['rumble_intensity_supported'] = True
         path.write_text(json.dumps(candidate))
         self.assertTrue(page.evaluate("api('status')")['candidate_stale'])
@@ -501,8 +545,41 @@ class SettingsModulesTests(unittest.TestCase):
         self.assertTrue(page.evaluate("api('status')")['candidate_stale'])
         candidate['course_music_supported'] = True  # (#236)
         path.write_text(json.dumps(candidate))
+        self.assertEqual(page.evaluate("api('status')")['candidate_stale'], os.name == 'nt')
+        candidate['dualsense_hd_supported'] = True
+        path.write_text(json.dumps(candidate))
         self.assertFalse(page.evaluate("api('status')")['candidate_stale'])
         page.evaluate('refresh()')
+        if os.name == 'nt':
+            expect(hd).to_be_enabled()
+            page.locator('#config-sub-controls').click()
+            intensity = page.locator('#config-field-rumble_intensity')
+            expect(hd).not_to_be_checked()
+            hint = page.locator('#config-field-dualsense_hd-hint')
+            expect(hint).to_contain_text('GitHub')
+            expect(intensity).to_have_value('25')
+            hd.check()
+            expect(hint).to_contain_text('Sair do jogo')
+            expect(hint).to_contain_text('~1 MB')
+            expect(intensity).to_have_value('50')
+            expect(intensity).to_have_attribute('aria-valuetext', '50%')
+            # A status refresh can preserve an unsaved toggle across game exit.
+            page.evaluate("async () => { settingsSyncPending = true; await loadGameSettings(); }")
+            expect(hd).to_be_checked()
+            expect(intensity).to_have_value('50')
+            self.save_settings()
+            self.assertEqual(page.evaluate("api('settings')")['values']['rumble_intensity'], '50')
+            self.assertNotIn('rumble_intensity =', (self.local/'user-no-mii/mk8d.ini').read_text())
+            self.assertFalse((self.local/'renhdrum').exists())
+            hd.uncheck()
+            expect(hint).not_to_contain_text('Sair do jogo')
+            expect(intensity).to_have_value('25')
+            intensity.fill('0')
+            hd.check()
+            expect(intensity).to_have_value('0')
+            self.save_settings()
+            self.assertEqual(page.evaluate("api('settings')")['values']['rumble_intensity'], '0')
+            page.locator('#config-sub-image').click()
         expect(split).to_be_enabled()
         expect(page.locator('#video-runtime-upgrade')).to_be_hidden()
         expect(bloom).to_be_enabled()
@@ -563,15 +640,15 @@ class SettingsModulesTests(unittest.TestCase):
         self.assertEqual(page.locator('#settings-groups [data-key]').evaluate_all(
             'els => els.slice(0,6).map(e => e.dataset.key)'), ['theme','aspect','camera_distance','split_screen_60fps','bloom','fullscreen'])
         for language, label in (
-            ('en', '60 FPS in 3–4 player split-screen'),
-            ('es', '60 FPS en pantalla dividida con 3 o 4 jugadores'),
-            ('pt-BR', '60 FPS em tela dividida com 3 ou 4 jogadores'),
+            ('en', '60 FPS in 3–8 player split-screen'),
+            ('es', '60 FPS en pantalla dividida con 3 a 8 jugadores'),
+            ('pt-BR', '60 FPS em tela dividida com 3 a 8 jogadores'),
         ):
             page.locator('#language').select_option(language)
             expect(page.get_by_role('checkbox', name=label)).to_be_visible()
             if language == 'en':
                 expect(split).to_have_accessible_description(
-                    'Overrides the 30 fps cap when playing with 3-4 players. Strong GPU recommended.')
+                    'Overrides the 30 fps cap when playing with 3-8 players. Strong GPU recommended.')
         split.check()
         with page.expect_response(lambda r: r.url.endswith('/api/settings') and r.request.method=='POST') as response:
             page.locator('#settings-save').click()
@@ -924,6 +1001,26 @@ class SettingsModulesTests(unittest.TestCase):
         page.route('**/api/status',lambda route:route.fulfill(json={'ok':True,'data':state}))
         page.evaluate('refresh()')
         expect(page.locator('#play-game-language')).to_be_disabled()
+
+    def test_discord_presence_opt_in(self):
+        page = self.page
+        toggle = page.locator('#launcher-discord')
+        page.locator('#config-tab-launcher').click()
+        expect(toggle).to_be_enabled()
+        expect(toggle).not_to_be_checked()
+        for enabled in (True, False):
+            with page.expect_response('**/api/discord-presence') as response:
+                toggle.set_checked(enabled)
+            self.assertTrue(response.value.ok)
+            page.reload()
+            page.locator('#config-tab-launcher').click()
+            expect(toggle).to_be_enabled()
+            expect(toggle).to_be_checked(checked=enabled)
+
+    def test_discord_presence_unavailable_without_id(self):
+        self.page.locator('#config-tab-launcher').click()
+        expect(self.page.locator('#discord-hint')).to_have_text('Indisponível nesta versão.')
+        expect(self.page.locator('#launcher-discord')).to_be_disabled()
 
     def test_rounded_corners_persist_without_rounding_tab_joins(self):
         page = self.page

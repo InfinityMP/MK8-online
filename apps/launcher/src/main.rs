@@ -5,6 +5,7 @@ mod console;
 mod debug_options;
 #[cfg(debug_assertions)]
 mod debug_web;
+mod discord;
 mod fonts;
 mod fsr;
 mod game_session;
@@ -31,6 +32,8 @@ mod python_setup;
 #[cfg(target_os = "linux")]
 mod python_standalone;
 mod relay;
+#[cfg(windows)]
+mod renhdrum;
 mod report;
 mod romfs_mods;
 mod server;
@@ -117,6 +120,30 @@ pub(crate) fn fatal(message: &str) {
         .set_level(rfd::MessageLevel::Error)
         .set_description(message)
         .show();
+}
+
+// WebGL can crash WebKit's entire page process before the editor can catch a JS error.
+// Only retry once per window. The fresh page uses the existing numbered Mii controls.
+#[cfg(target_os = "linux")]
+fn recover_webkit(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use webkit2gtk::{SettingsExt, WebProcessTerminationReason, WebViewExt};
+    window.with_webview(|webview| {
+        webview
+            .inner()
+            .connect_web_process_terminated(|view, reason| {
+                if reason != WebProcessTerminationReason::Crashed {
+                    return;
+                }
+                let Some(settings) = view.settings() else {
+                    return;
+                };
+                if settings.enables_webgl() {
+                    settings.set_enable_webgl(false);
+                    eprintln!("MK8-online: WebKit page crashed, reloading with WebGL disabled");
+                    view.reload();
+                }
+            });
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -602,6 +629,8 @@ fn run_at(root: PathBuf, args: &[String], headless: bool) -> Result<(), Error> {
                 .on_navigation(move |url| url.origin() == origin)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(target_os = "linux")]
+            recover_webkit(&window)?;
             let _ = parent.set(window);
             Ok(())
         })

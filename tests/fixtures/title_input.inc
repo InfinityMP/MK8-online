@@ -579,6 +579,10 @@ static SDL_Thread *open_prerace_applet(int players,int row) {
     }
     assert(SDL_GetAtomicInt(&core_released) && mk8_editor.listening==row);
     assert(mk8_controller_join_players()==(unsigned)players);
+    uint16_t names[5][80];
+    memset(names,0xa5,sizeof names);
+    mk8_edit_view(names,4,NULL);
+    for (int i=4*80;i<5*80;i++) assert(((uint16_t *)names)[i]==0xa5a5);
     if (assignment_layout) assert(!applet_notice[0]);
     else {
         char label[24]; SDL_snprintf(label,sizeof label,"Player %d of %d",row+1,players);
@@ -619,7 +623,7 @@ static void check_prerace_applet(void) {
     button(sticks[PRO],SDL_GAMEPAD_BUTTON_EAST,false);
     worker=open_prerace_applet(4,3);
     title_key(SDL_SCANCODE_RETURN,false); pump();
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY && input_players()==3);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY && input_players()==3);
     title_key(SDL_SCANCODE_ESCAPE,false);
     button(sticks[PRO],SDL_GAMEPAD_BUTTON_SOUTH,true);
     button(sticks[PRO],SDL_GAMEPAD_BUTTON_SOUTH,false); pump();
@@ -629,6 +633,12 @@ static void check_prerace_applet(void) {
     SDL_WaitThread(worker,&result);
     assert(result==4 && input_players()==4 && mk8_assigned_keyboard()==3 && !SDL_GetAtomicInt(&core_released));
     assert(title_pad_seat(ids[PRO])==0 && title_pad_seat(ids[SOLO_L])==left && title_pad_seat(ids[SOLO_R])==right);
+    assignment_layout=false;
+    worker=open_prerace_applet(8,4);
+    title_key(SDL_SCANCODE_ESCAPE,false); pump();
+    SDL_WaitThread(worker,&result);
+    assert(!result && input_players()==4);
+    assignment_layout=true;
     detach_title_pad(PRO); detach_title_pad(SOLO_L); detach_title_pad(SOLO_R);
 }
 
@@ -641,7 +651,7 @@ static void check_prerace_pair_split(void) {
     assert(SDL_GetGamepadID(pad)==ids[PAIR_L] && SDL_GetGamepadID(mk8_partner[0])==ids[PAIR_R]);
     SDL_Thread *worker=open_prerace_applet(2,1);
     shoulders(sticks[PAIR_L]);
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY && mk8_editor.slots[0][0]==ids[PAIR_R]);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY && mk8_editor.slots[0][0]==ids[PAIR_R]);
     button(sticks[PAIR_L],SDL_GAMEPAD_BUTTON_EAST,true);
     button(sticks[PAIR_L],SDL_GAMEPAD_BUTTON_EAST,false);
     assert(mk8_controller_join_players()==2 && SDL_GetAtomicInt(&core_released));
@@ -655,7 +665,7 @@ static void check_prerace_pair_split(void) {
 static void check_prerace_sparse_seats(void) {
     title_ready(true); title_key(SDL_SCANCODE_K,false); title_accepted();
     attach(PRO); attach(SOLO_L); attach(SOLO_R); pump();
-    SDL_JoystickID slots[4][2]={{ids[PRO]},{ids[SOLO_L]},{0},{ids[SOLO_R]}};
+    SDL_JoystickID slots[1 + EXTRA_PADS][2]={{ids[PRO]},{ids[SOLO_L]},{0},{ids[SOLO_R]}};
     assert(mk8_assign_layout(slots,2,false));
     detach_title_pad(PRO);
     assert(input_players()==4 && mk8_live_seats()==14);
@@ -688,11 +698,11 @@ static void check_prerace_p1_only(void) {
     assert(mk8_controller_join_keyboard());
     int row=-1;
     title_key(SDL_SCANCODE_RETURN,false); pump();
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==2 && !mk8_controller_join_keyboard());
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==2 && !mk8_controller_join_keyboard());
     attach(SOLO_L); pump(); shoulders(sticks[SOLO_L]); pump();
-    assert(mk8_edit_view(NULL,&row)==MK8_EDIT_LISTEN && row==3);
+    assert(mk8_edit_view(NULL,0,&row)==MK8_EDIT_LISTEN && row==3);
     attach(SOLO_R); pump(); shoulders(sticks[SOLO_R]); pump();
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY);
     button(sticks[PRO],SDL_GAMEPAD_BUTTON_EAST,true); pump();
     int result; SDL_WaitThread(worker,&result);
     assert(result==4 && !mk8_controller_join_players() && title_pad_seat(ids[PRO])==0 && mk8_assigned_keyboard()==1);
@@ -711,7 +721,7 @@ static void check_prerace_p1_replacement(void) {
     attach(PAIR_L); pump(); shoulders(sticks[PAIR_L]); pump();
     assert(mk8_editor.listening==3);
     title_key(SDL_SCANCODE_RETURN,false); pump();
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY);
     SDL_Event focus={.type=SDL_EVENT_WINDOW_FOCUS_LOST};
     assert(SDL_PushEvent(&focus)); pump();
     button(sticks[PAIR_L],SDL_GAMEPAD_BUTTON_EAST,true);
@@ -749,7 +759,7 @@ static void check_keyboard_prerace(void) {
     applet_key_state(SDL_SCANCODE_J,false);
     worker=open_prerace_applet(4,3);
     attach(SOLO_R); pump(); shoulders(sticks[SOLO_R]); pump();
-    assert(mk8_edit_view(NULL,NULL)==MK8_EDIT_READY && input_players()==3);
+    assert(mk8_edit_view(NULL,0,NULL)==MK8_EDIT_READY && input_players()==3);
     applet_key_state(SDL_SCANCODE_RETURN,true); pump();
     SDL_WaitThread(worker,&result);
     assert(result==4 && title_pad_seat(ids[SOLO_R])==3 && mk8_assigned_keyboard()==0);

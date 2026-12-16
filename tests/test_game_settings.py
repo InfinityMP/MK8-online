@@ -34,7 +34,8 @@ int main(void) {
            g_settings.prompts);
     printf("camera_distance=%d\n", mk8_settings_camera_distance());
     printf("language=%s\n", settings_language());
-    printf("rumble_intensity=%d\n", g_settings.rumble_intensity);
+    printf("dualsense_hd=%d\n", g_settings.dualsense_hd);
+    printf("rumble_intensity=%d\n", mk8_rumble_slider_percent());
     bind_settings_save(stdout);
     settings_save();
     return 0;
@@ -76,8 +77,25 @@ class RuntimeSettingsTests(unittest.TestCase):
                 with self.subTest(language=code):
                     self.assertIn(f"language={code}\n", run({"language": code}))
                     self.assertIn(f"language = {code}", (folder / "mk8d.ini").read_text().splitlines())
+            self.assertIn("dualsense_hd=0\n", baseline)
+            for raw, expected in (("1", 1), ("1 \t", 1), ("0", 0), ("11", 0), ("1x", 0), ("", 0)):
+                with self.subTest(dualsense_hd=raw):
+                    self.assertIn(f"dualsense_hd={expected}\n", run({"dualsense_hd": raw}))
+                    self.assertIn(f"dualsense_hd = {expected}", (folder/"mk8d.ini").read_text().splitlines())
             self.assertIn("rumble_intensity=25\n", baseline)  # (MK8_RUMBLE_DEFAULT since 0.7.0)
+            env.pop('MK8_RENHDRUM_DLL', None)
+            env.pop('MK8_RENHDRUM_FAILED', None)
+            self.assertIn("rumble_intensity=25\n", run({"dualsense_hd":"1"}))
+            env["MK8_RENHDRUM_DLL"] = str(folder / "renhdrum.dll")
+            for hd, level in (("1", 50), ("0", 25)):
+                self.assertIn(f"rumble_intensity={level}\n", run({"dualsense_hd": hd}))
+                saved = (folder / "mk8d.ini").read_text()
+                self.assertNotIn("rumble_intensity =", saved)
+                self.assertNotIn("controller_vibration =", saved)
             for values, expected in (
+                ({"dualsense_hd": "1", "rumble_intensity": "25"}, 25),
+                ({"dualsense_hd": "1", "rumble_intensity": "37"}, 37),
+                ({"dualsense_hd": "1", "controller_vibration": "0"}, 0),
                 ({"controller_vibration": "0 \t"}, 0),
                 ({"controller_vibration": "1"}, 100),
                 ({"controller_vibration": "0junk"}, 100),

@@ -26,6 +26,10 @@ FIXTURE = r'''
 #include <string.h>
 #include <vulkan/vulkan.h>
 #define LOG(...) ((void)0)
+#define MK8PX_SHARED() ((void)0)  /* (px_thread_state.py: the shared-state lock of a parallel phase; one thread here) */
+static uint64_t mk8hz_vc[4];  /* (px_hazards.py: vertex-cache counters) */
+static bool mk8px_phase_now(void) { return false; }  /* (no parallel phase) */
+#define MK8_DP_SCOPE(kind) ((void)0)  /* (draw_profile.inc: MK8_DRAW_PROFILE off) */
 #define HEAP_MAX (4ull << 20)
 static uint8_t guest[HEAP_MAX] __attribute__((aligned(4096)));  /* (pages count from HEAP_BASE) */
 #define HEAP_BASE ((uint64_t)(uintptr_t)guest)

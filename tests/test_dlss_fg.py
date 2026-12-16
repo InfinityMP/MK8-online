@@ -78,7 +78,7 @@ class DlssFgPatchTests(unittest.TestCase):
         self.assertIn('static bool mk8_dlss_fg_requested(void)', self.device)
         self.assertIn('VK_KHR_PRESENT_ID_EXTENSION_NAME', self.device)
         self.assertIn('VK_NV_LOW_LATENCY_2_EXTENSION_NAME', self.device)
-        self.assertIn('const char *ext[20];', self.device)
+        self.assertRegex(self.device, r'DLSS-G\n    const char \*ext\[(2[0-9])\];')
         self.assertIn('mk8_dlss_fg_low_latency = true', self.device)
         self.assertIn('VkSwapchainLatencyCreateInfoNV', self.device)
         self.assertIn('VK_IMAGE_USAGE_SAMPLED_BIT', self.device)

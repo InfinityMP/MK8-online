@@ -28,6 +28,7 @@ class PoolReleaseTests(unittest.TestCase):
             unlisted = text[text.index('// The first owner can be finalized'):text.index('// MK8 (toolchain/texture_retire.py): images no lookup')]
             fixture = r'''
 #include <assert.h>
+#define MK8_TEX_GUARD() ((void)0)  /* (texture_threads.py: the textures lock; one thread here) */
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>

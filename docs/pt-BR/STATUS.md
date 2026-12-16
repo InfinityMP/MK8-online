@@ -1,8 +1,10 @@
 # Estado do projeto
 
-Por padrão, Home/Guide abre as configurações. Desative **Botão Home abre as configurações** em Controles para deixar o botão com o sistema. Menos + Mais e F1 continuam funcionando.
+Por padrão, Home/Guide abre as configurações. Desative **Botão Home abre as configurações** em Controles para deixar o botão com o sistema. Menos + Mais e F1 continuam funcionando. Alternar do controle para o teclado durante a navegação no menu não dispara mais a asserção de tecla do ImGui.
 
 As builds de desenvolvimento traduzem mais mensagens da instalação de ferramentas e da preparação do jogo, verificam atualizações em segundo plano e evitam reler logs ocultos quando a operação termina.
+
+Controles XInput podem receber movimento de um servidor DSU local. Veja o [guia de controles](GUIDE.md#controles).
 
 Os pacotes Linux de desenvolvimento reutilizam o importador de DLC incluído mesmo quando montados a partir de uma cópia do repositório no Windows. A importação e a reinstalação passaram no Ubuntu 24.04 via WSL sem o SDK .NET do sistema no PATH.
 
@@ -40,7 +42,9 @@ A revisão 4 do pacote CTGP usa o banco de sons de cada pista personalizada quan
 
 A revisão 5 restaura as sete músicas do jogo original selecionadas pelo CTGP 1.1.1. Para atualizar um pacote existente, importe-o novamente.
 
-A aba Online abre no Infinity. O jogador entra com o Discord, escolhe um servidor, e **Jogar → Iniciar jogo** abre o jogo nele. Duas instâncias do jogo no mesmo PC correram juntas em um servidor local, por conexão direta e pelo relay, apareceram uma para a outra em Amigos e entraram na sala de um amigo pela lista e pelo código. O jogo entre duas casas não foi testado, e ainda não há servidor oficial no ar. O botão do Nextendo fica desativado. A integração continua no código.
+A aba Online abre na Steam; **Online → Infinity** faz o login com o Discord e lista os servidores, e **Jogar → Jogar no Infinity** abre o jogo no escolhido. **Iniciar jogo** continua offline e não precisa de conta. Um servidor da lista não pode mandar o jogo para um endereço privado ou local, a menos que ele próprio esteja neste computador. Duas instâncias do jogo no mesmo PC correram juntas em um servidor local, por conexão direta e pelo relay, apareceram uma para a outra em Amigos e entraram na sala de um amigo pela lista e pelo código. O servidor oficial do InfinityMP (América do Sul) está no ar desde 15/12/2026; o jogo entre duas casas por ele ainda não foi testado nesta branch. O menu dentro do jogo mostra o Infinity (salas, pistas, amigos) no lugar do Nextendo; conferido no jogo aberto no Windows, menos a lista de salas, que precisa do DeluxeKartMP 0.3.0 no servidor. O botão do Nextendo fica desativado. A integração continua no código.
+
+A prévia 3D inicia ao abrir o editor de Mii. No Linux, se o processo da página do WebKit falhar, o launcher recarrega a página uma vez e desativa o WebGL até fechar a janela. Alterações não salvas podem ser perdidas.
 
 **Perfil Mii** usa um menu suspenso para os perfis salvos e pede confirmação para excluir o perfil selecionado. **Configurações** separa os controles do jogo da paleta e do estilo dos cantos do launcher. Os padrões do primeiro uso são Original 16:9, zona morta de 10%, vibração de 25% e o limite original de 30 FPS em tela dividida com três ou quatro jogadores. A opção Bloom mostra a N64 Rainbow Road em 16:9.
 

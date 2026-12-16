@@ -2,6 +2,9 @@
 #include "ui/menu.h"
 #include <pthread.h>
 #include <time.h>
+#ifdef MK8_DUALSENSE_USB
+#include "dualsense_usb.h"
+#endif
 
 typedef struct {
     float low, low_hz, high, high_hz;
@@ -43,6 +46,10 @@ static struct Mk8RumblePad {
     _Atomic Uint64 last_gyro_ns;
     Uint64 last_write_ns;
     bool hd, stop_first;
+#ifdef MK8_DUALSENSE_USB
+    Mk8DualSense *usb;
+    bool dualsense, usb_active;
+#endif
     Uint16 product;
     struct Mk8JoyConPair *pair;
     bool waiting_for_pair;
@@ -109,6 +116,12 @@ static void mk8_publish_rumble_work(void) {
     mk8_sync_guest_rumble();
     for (unsigned i = 0; i < SDL_arraysize(mk8_rumble_pads); ++i) {
         struct Mk8RumblePad *p = &mk8_rumble_pads[i];
+#ifdef MK8_DUALSENSE_USB
+        if (p->usb_active) {
+            SDL_SetAtomicInt(&mk8_rumble_frame_pending, 1);
+            return;
+        }
+#endif
         if (p->waiting_for_pair || (p->hd && p->expires_at) || p->low || p->high) {
             SDL_SetAtomicInt(&mk8_rumble_frame_pending, 1);
             return;
@@ -286,6 +299,21 @@ static void mk8_pair_close(struct Mk8JoyConPair *p) {
     SDL_UnlockMutex(p->lock);
 }
 
+#ifdef MK8_DUALSENSE_USB
+// Only a directly exposed USB pad can take ownership of an actuator stream.
+static void mk8_ds_configure(struct Mk8RumblePad *p) {
+    if (!p->dualsense) return;
+    if (!__atomic_load_n(&g_settings.dualsense_hd, __ATOMIC_RELAXED)) {
+        mk8_ds_close(p->usb);
+        p->usb = NULL;
+        p->usb_active = false;
+    } else if (!p->usb) {
+        SDL_Gamepad *device = SDL_GetGamepadFromID(p->id);
+        if (device) p->usb = mk8_ds_open(SDL_GetGamepadPath(device));
+    }
+}
+#endif
+
 // Caller holds the joystick lock and owns the open handle.
 static void mk8_rumble_attach(int player, SDL_Gamepad *device) {
     if (device && SDL_GetBooleanProperty(SDL_GetGamepadProperties(device), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false)) {
@@ -298,6 +326,11 @@ static void mk8_rumble_attach(int player, SDL_Gamepad *device) {
         *p = (struct Mk8RumblePad){.id = id, .product = product, .side = {mk8_silent, mk8_silent},
                                   .rumble_gain = joycon ? 0.5f : 1.0f,
                                   .wanted = mk8_switch_neutral, .epoch = atomic_load(&mk8_output_cancellation)};
+#ifdef MK8_DUALSENSE_USB
+        p->dualsense = SDL_GetGamepadVendor(device) == 0x054c && (product == 0x0ce6 || product == 0x0df2) &&
+                       SDL_GetGamepadConnectionState(device) != SDL_JOYSTICK_CONNECTION_WIRELESS;
+        mk8_ds_configure(p);
+#endif
         // SDL 3.4 marks HIDAPI GUIDs with 'h'. Its combined driver only forwards basic rumble.
         if (SDL_GetJoystickGUIDForID(id).data[14] == 'h' && nintendo) {
             p->waiting_for_pair = joycon &&
@@ -426,6 +459,10 @@ static Uint32 SDLCALL mk8_switch_timer(void *userdata, SDL_TimerID timer, Uint32
 }
 
 static void mk8_rumble_stop(struct Mk8RumblePad *p) {
+#ifdef MK8_DUALSENSE_USB
+    mk8_ds_stop(p->usb);
+    p->usb_active = false;
+#endif
     p->side[0] = p->side[1] = mk8_silent;
     p->wanted = mk8_switch_neutral;
     p->expires_at = 0;
@@ -445,6 +482,11 @@ static void mk8_rumble_close(int player, SDL_Gamepad *device) {
     struct Mk8RumblePad *p = &mk8_rumble_pads[player];
     if (p->id && p->id == SDL_GetGamepadID(device)) {
         mk8_rumble_stop(p);
+#ifdef MK8_DUALSENSE_USB
+        mk8_ds_close(p->usb);
+        p->usb = NULL;
+        p->dualsense = false;
+#endif
         // Closing can precede the first permitted neutral slot. Allow one retry if that write fails.
         for (int attempt = 0; p->stop_first && attempt < 2; attempt++) {
             Uint64 elapsed = SDL_GetTicks() - p->sent_at;
@@ -485,6 +527,9 @@ static int SDLCALL mk8_pair_stop_output(void *unused) {
 
 void mk8_joycon_shutdown(void) {
     if (SDL_SetAtomicInt(&mk8_pair_exiting, 1)) return;
+#ifdef MK8_DUALSENSE_USB
+    mk8_ds_shutdown();
+#endif
     pthread_mutex_lock(&mk8_guest_mutex);
     mk8_output_exiting = true;
     mk8_output_count = 0;
@@ -563,6 +608,28 @@ static void mk8_rumble_apply(struct Mk8RumblePad *p, Uint64 now) {
             p->hd = p->pair != NULL;
         }
     }
+#ifdef MK8_DUALSENSE_USB
+    // Attach and preference changes configure the worker. A missing library
+    // cannot become available mid-session, so never retry on every effect.
+    if (p->usb) {
+        Mk8Vibration l = p->side[0], r = p->side[1];
+        float target[8] = {l.low, l.low_hz, l.high, l.high_hz, r.low, r.low_hz, r.high, r.high_hz};
+        if (!(l.low || l.high || r.low || r.high) || !mk8_rumble_percent()) {
+            mk8_rumble_stop(p);
+            return;
+        }
+        p->usb_active = mk8_ds_submit(p->usb, target, mk8_rumble_slider_percent());
+        if (p->usb_active) {
+            if (p->low || p->high) {
+                SDL_Gamepad *device = SDL_GetGamepadFromID(p->id);
+                if (device) SDL_RumbleGamepad(device, 0, 0, 0);
+                p->low = p->high = 0;
+            }
+            p->sent_at = now;
+            return;
+        }
+    }
+#endif
     if (!p->hd) {
         if (!p->stop_first) mk8_rumble_basic(p, now);
         return;
@@ -616,6 +683,22 @@ void mk8_rumble_pump(void) {
     mk8_retire_expired_output(SDL_GetTicks());
     unsigned queued = mk8_output_count + (mk8_expired_stops.mask != 0);
     pthread_mutex_unlock(&mk8_guest_mutex);
+#ifdef MK8_DUALSENSE_USB
+    static bool last_hd;
+    bool hd = __atomic_load_n(&g_settings.dualsense_hd, __ATOMIC_RELAXED);
+    if (hd != last_hd) {
+        SDL_LockJoysticks();
+        last_hd = hd;
+        for (unsigned i = 0; i < MK8_OUTPUT_PADS; ++i) {
+            struct Mk8RumblePad *p = &mk8_rumble_pads[i];
+            if (p->dualsense) {
+                mk8_rumble_stop(p);
+                mk8_ds_configure(p);
+            }
+        }
+        SDL_UnlockJoysticks();
+    }
+#endif
     if (!queued && !SDL_GetAtomicInt(&mk8_rumble_frame_pending)) return;
     SDL_LockJoysticks();
     Uint64 now = SDL_GetTicks();
@@ -678,6 +761,13 @@ void mk8_rumble_pump(void) {
             else if (refresh) p->expires_at = present + 250;
             continue;
         }
+#ifdef MK8_DUALSENSE_USB
+        if (p->usb_active) {
+            if (now - p->sent_at >= 250 || mk8_rumble_menu_open()) mk8_rumble_stop(p);
+            else if (refresh) mk8_rumble_apply(p, now);
+            continue;
+        }
+#endif
         if (!p->low && !p->high) continue;
         // Renew held effects while presenting. A presentation stall leaves a bounded pulse.
         if (now - p->sent_at >= 250 || mk8_rumble_menu_open()) mk8_rumble_stop(p);
@@ -759,6 +849,7 @@ void mk8_rumble_set_intensity(int percent) {
     if (percent < 0 || percent > MK8_RUMBLE_MAX) return;
     pthread_mutex_lock(&mk8_guest_mutex);
     int previous = __atomic_exchange_n(&g_settings.rumble_intensity, percent, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_settings.rumble_automatic, false, __ATOMIC_RELAXED);
     bool wake = previous && !percent && mk8_cancel_rumble_output();
     pthread_mutex_unlock(&mk8_guest_mutex);
     if (wake) mk8_wake_output();

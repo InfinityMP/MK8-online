@@ -501,7 +501,18 @@ static void stop_input(void) {
     library = NULL;
 }
 
+// SDL's default Windows backend reads Xbox-class controllers through XInput, which has four user slots: with 5-8
+// players only four such controllers ever appeared. RawInput lists every one; WGI supplies their separate triggers and
+// rumble beyond the four XInput slots. Normal 1-4 player sessions keep the default backends.
+void mk8_select_joystick_backends(bool eight_players) {
+    if (!eight_players) return;
+    SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "1");
+}
+
 bool mk8_init_window_input(void) {
+    extern int mk8_eight_players(void);
+    mk8_select_joystick_backends(mk8_eight_players() != 0);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return false;
     if (input || (!SDL_getenv("SteamAppId") && !SDL_getenv("SteamGameId"))) return true;
     if (!steam_motion_enabled) {

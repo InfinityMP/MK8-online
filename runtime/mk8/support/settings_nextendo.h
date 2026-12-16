@@ -143,6 +143,10 @@ static const Mk8MenuLabel room_unavailable={"Room data unavailable.","Dados da s
 static const Mk8MenuLabel room_closed={"This room is no longer listed.","Esta sala não está mais na lista.","Esta sala ya no está en la lista."};
 // The stock heading holds 50 UTF-16 units. Extremely large request counts use the footer.
 static bool friends_summary(Mk8MenuLanguage lang,char summary[80]) {
+    if(!mk8_menu_nextendo()) { // Requests are answered in the Infinity Discord server.
+        snprintf(summary,80,mk8_menu_text(lang,"Friends: %d","Amigos: %d","Amigos: %d"),service_state.count);
+        return true;
+    }
     const char *fmt=mk8_menu_text(lang,"Friends: %d · Requests: %d in / %d sent",
         "Amigos: %d · Pedidos: %d receb. / %d env.","Amigos: %d · Solicitudes: %d rec. / %d env.");
     snprintf(summary,80,fmt,service_state.count,service_state.requests,service_state.sent);
@@ -152,9 +156,9 @@ static bool friends_summary(Mk8MenuLanguage lang,char summary[80]) {
 static const char *nextendo_tip(Mk8MenuLanguage lang) {
     if(menu_level==MENU_ROOM_DETAILS) return mk8_menu_label(lang,mk8_nx_online_play);
     if(!service_connected) return account_available ? mk8_menu_label(lang,mk8_nx_check_account) :
-        mk8_menu_label(lang,mk8_nx_launcher_signin);
+        mk8_online_text(lang,mk8_nx_launcher_signin);
     if(menu_level==MENU_FRIENDS) {
-        if(service_state.busy) return mk8_menu_label(lang,mk8_nx_loading);
+        if(service_state.busy) return mk8_online_text(lang,mk8_nx_loading);
         if(!service_state.friends_ok) return service_state.friends_error;
         char summary[80];
         if(!friends_summary(lang,summary)) {
@@ -163,12 +167,12 @@ static const char *nextendo_tip(Mk8MenuLanguage lang) {
             return requests;
         }
         if(!service_state.count) return mk8_menu_label(lang,mk8_nx_friends_empty);
-        if(friend_row_focused()) return mk8_menu_label(lang,mk8_nx_invites_unavailable);
-        return mk8_menu_label(lang,mk8_nx_refresh_interval);
+        if(friend_row_focused()) return mk8_online_text(lang,mk8_nx_invites);
+        return mk8_online_text(lang,mk8_nx_refresh_interval);
     }
     if(!service_state.listings_ok && *service_state.listings_error) return service_state.listings_error;
     if(!service_state.lobby_ok && *service_state.lobby_error) return service_state.lobby_error;
-    if(focus<service_count && service_rows[focus].kind==SERVICE_REFRESH) return mk8_menu_label(lang,mk8_nx_refresh_interval);
+    if(focus<service_count && service_rows[focus].kind==SERVICE_REFRESH) return mk8_online_text(lang,mk8_nx_refresh_interval);
     if(service_state.lobby_ok && !service_state.in_lobby) return mk8_menu_label(lang,mk8_nx_no_current_room);
     return mk8_menu_label(lang,mk8_nx_online_play);
 }
@@ -187,14 +191,14 @@ static void draw_nextendo_header(Cpu *c) {
             status=mk8_menu_label(lang,room_closed);
             for(unsigned i=0;i<service_count && service_rows[i].kind==LISTED_ROOM;i++)
                 if(!strcmp(service_state.lobbies[i].id,detail_id)) { status=mk8_menu_label(lang,room_unavailable); break; }
-        } else status=mk8_menu_label(lang,service_state.busy ? mk8_nx_loading : room_unavailable);
+        } else status=service_state.busy ? mk8_online_text(lang,mk8_nx_loading) : mk8_menu_label(lang,room_unavailable);
     } else if(!service_connected) {
         status=mk8_menu_play_text(lang,&(Mk8PlaySession){0},account_available ? PLAY_SESSION : PLAY_INSTRUCTION);
     } else if(menu_level==MENU_FRIENDS && service_state.friends_ok) {
         if(!friends_summary(lang,summary))
             snprintf(summary,sizeof summary,mk8_menu_text(lang,"Friends: %d","Amigos: %d","Amigos: %d"),service_state.count);
         status=summary;
-    } else if(service_state.busy) status=mk8_menu_label(lang,mk8_nx_loading);
+    } else if(service_state.busy) status=mk8_online_text(lang,mk8_nx_loading);
     else if(menu_level==MENU_FRIENDS) status=mk8_menu_text(lang,"Friends list unavailable.","Lista de amigos indisponível.","Lista de amigos no disponible.");
     else if(!service_state.listings_ok) status=mk8_menu_label(lang,room_unavailable);
     else if(!service_state.lobby_count) status=mk8_menu_label(lang,mk8_nx_empty);
@@ -232,7 +236,7 @@ static void draw_nextendo_row(Cpu *c,unsigned slot,unsigned index) {
         unsigned meta=own || room ? 3 : 0;
         if(index>=meta) {
             size_t split=first_id_bytes();
-            left=index==meta ? "ID" : "";
+            left=index==meta ? mk8_online_text(lang,mk8_nx_room_id) : "";
             if(index==meta) { memcpy(buffer,detail_id,split); buffer[split]=0; right=buffer; }
             else right=detail_id+split;
         } else if(index==0) {

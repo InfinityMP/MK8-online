@@ -22,10 +22,11 @@ typedef struct {
 } Mk8MotionPose;
 
 // The HID reader serializes pose updates, including StopSixAxisSensor.
-static Mk8MotionPose mk8_motion_poses[4];
+#define MK8_MOTION_SLOTS 8  // seats 1-8 (EXTRA_PADS + 1, checked in motion.inc)
+static Mk8MotionPose mk8_motion_poses[MK8_MOTION_SLOTS];
 
 static void mk8_motion_pose_reset(unsigned slot) {
-    if (slot < 4) mk8_motion_poses[slot] = (Mk8MotionPose){0};
+    if (slot < MK8_MOTION_SLOTS) mk8_motion_poses[slot] = (Mk8MotionPose){0};
 }
 
 static void mk8_motion_direction(const float q[4], float d[3][3]) {
@@ -40,7 +41,7 @@ static void mk8_motion_direction(const float q[4], float d[3][3]) {
 static int mk8_motion_state(unsigned slot, Mk8MotionState *out) {
     uint64_t generation, stamp;
     float accel[3], gyro[3];
-    if (slot >= 4 || !mk8_motion_read(slot, &generation, &stamp, accel, gyro)) {
+    if (slot >= MK8_MOTION_SLOTS || !mk8_motion_read(slot, &generation, &stamp, accel, gyro)) {
         mk8_motion_pose_reset(slot);
         return -1;
     }

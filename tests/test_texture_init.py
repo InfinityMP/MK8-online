@@ -43,6 +43,9 @@ void VKAPI_CALL vkCmdClearColorImage(VkCommandBuffer cb, VkImage image, VkImageL
 }
 static void VKAPI_CALL barrier(VkCommandBuffer cb, const VkDependencyInfo *d) { (void)cb; (void)d; }
 PFN_vkCmdPipelineBarrier2 vkl_CmdPipelineBarrier2 = barrier;  /* (vk.h: late-bound Vulkan 1.3 command) */
+#ifdef vkCmdPipelineBarrier2  /* (parallel_record.py routes recorded commands through its own entry points) */
+void mk8r_vkCmdPipelineBarrier2(VkCommandBuffer cb, const VkDependencyInfo *d) { barrier(cb, d); }
+#endif
 '''
             checks = r'''
 int main(void) {

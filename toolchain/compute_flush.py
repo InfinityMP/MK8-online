@@ -17,23 +17,35 @@ static uint64_t mk8_cw_bits[(HEAP_MAX >> GPU_READ_PAGE_SHIFT) / 64 + 1];
 static bool mk8_cw_any;
 static uint64_t mk8_cw_deferred, mk8_cw_flushes, mk8_cw_missed;
 static uint64_t mk8_cw_why[3];  // waits by reader: uniform buffer, vertex stream, index buffer
+// (pages outside [mk8_cw_pg_lo, mk8_cw_pg_hi] are never set: draws check ~100 ranges each, nearly all outside)
+static uint64_t mk8_cw_pg_lo = ~0ull, mk8_cw_pg_hi;
 static void mk8_cw_mark(uint64_t addr, uint64_t size) {
     if (!size || addr < HEAP_BASE || addr >= HEAP_BASE + HEAP_MAX) return;
     uint64_t end = addr + size > HEAP_BASE + HEAP_MAX ? HEAP_BASE + HEAP_MAX : addr + size;
-    for (uint64_t pg = (addr - HEAP_BASE) >> GPU_READ_PAGE_SHIFT; pg <= (end - 1 - HEAP_BASE) >> GPU_READ_PAGE_SHIFT; pg++)
+    uint64_t first = (addr - HEAP_BASE) >> GPU_READ_PAGE_SHIFT, last = (end - 1 - HEAP_BASE) >> GPU_READ_PAGE_SHIFT;
+    for (uint64_t pg = first; pg <= last; pg++)
         mk8_cw_bits[pg >> 6] |= 1ull << (pg & 63);
+    if (first < mk8_cw_pg_lo) mk8_cw_pg_lo = first;
+    if (last > mk8_cw_pg_hi) mk8_cw_pg_hi = last;
     mk8_cw_any = true;
 }
 static bool mk8_cw_pending(uint64_t addr, uint64_t size) {
     if (!mk8_cw_any || !size || addr < HEAP_BASE || addr >= HEAP_BASE + HEAP_MAX) return false;
     uint64_t end = addr + size > HEAP_BASE + HEAP_MAX ? HEAP_BASE + HEAP_MAX : addr + size;
-    for (uint64_t pg = (addr - HEAP_BASE) >> GPU_READ_PAGE_SHIFT; pg <= (end - 1 - HEAP_BASE) >> GPU_READ_PAGE_SHIFT; pg++)
+    uint64_t first = (addr - HEAP_BASE) >> GPU_READ_PAGE_SHIFT, last = (end - 1 - HEAP_BASE) >> GPU_READ_PAGE_SHIFT;
+    if (last < mk8_cw_pg_lo || first > mk8_cw_pg_hi) return false;
+    if (first < mk8_cw_pg_lo) first = mk8_cw_pg_lo;
+    if (last > mk8_cw_pg_hi) last = mk8_cw_pg_hi;
+    for (uint64_t pg = first; pg <= last; pg++)
         if (mk8_cw_bits[pg >> 6] & (1ull << (pg & 63))) return true;
     return false;
 }
 static void mk8_cw_clear(void) {
-    if (mk8_cw_any) memset(mk8_cw_bits, 0, sizeof mk8_cw_bits);
+    if (mk8_cw_any && mk8_cw_pg_lo <= mk8_cw_pg_hi)  // (only the words that can hold set pages)
+        memset(&mk8_cw_bits[mk8_cw_pg_lo >> 6], 0, ((mk8_cw_pg_hi >> 6) - (mk8_cw_pg_lo >> 6) + 1) * sizeof mk8_cw_bits[0]);
     mk8_cw_any = false;
+    mk8_cw_pg_lo = ~0ull;
+    mk8_cw_pg_hi = 0;
 }
 '''
 
@@ -206,9 +218,11 @@ def prepare(runtime):
                    'static void mk8_cw_clear(void) {\n')
     execute.write_text(text, encoding='utf-8')
     # Texture uploads copy guest memory on the CPU too (textures.c), from inside draw setup: counted, not waited on.
+    # (After the "already checked" returns: most draws return there, and the storage size is not free to compute.)
     textures = runtime/'nvn/vulkan/textures.c'
     text = textures.read_text(encoding='utf-8')
-    entry = 'static void upload_texture(NvnTexture *t, TexBackend *b) {\n    if (!t->addr || t->target == 10) return;\n'
+    entry = ('    if (b->uploaded && b->checked_frame == frame) return;\n'
+             '    if (b->uploaded && !b->dynamic && ((frame + ((uintptr_t)b >> 6)) & 7)) return;\n')
     text = replace(text, entry, entry + '''    {
         extern bool mk8_cw_overlaps(uint64_t addr, uint64_t size);
         static uint64_t mk8_tex_unguarded;

@@ -28,7 +28,7 @@ class PendingBoxTests(unittest.TestCase):
             )
             text = (runtime / "nvn/vulkan/exec.c").read_text(encoding="utf-8")
             self.assertIn("toolchain/pending_box.py", text)
-            self.assertIn("mk8_cw_lo = ~0ull", text)
+            self.assertIn("mk8_cw_pg_lo = ~0ull", text)  # (compute_flush's own box)
             self.assertIn("gpu_read_lo = ~0ull", text)
             self.assertIn("box reject", text)
             pending_box.prepare(runtime)

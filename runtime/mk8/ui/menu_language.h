@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,9 +32,27 @@ static const Mk8MenuLabel mk8_theme_help={"Changes the menu and notifications.",
 
 enum Mk8MenuPage { MENU_PLAY, MENU_NEXTENDO, MENU_SOCIAL, MENU_SETTINGS, MENU_EXIT, MENU_PAGE_COUNT };
 static const Mk8MenuLabel mk8_menu_pages[MENU_PAGE_COUNT] = {
-    {"Play","Jogar","Jugar"}, {"Nextendo","Nextendo","Nextendo"}, {"Social","Social","Social"},
+    {"Play","Jogar","Jugar"}, {"Infinity","Infinity","Infinity"}, {"Social","Social","Social"},
     {"Settings","Ajustes","Ajustes"}, {"Quit","Sair","Salir"}
 };
+
+// The online service the menu is about: Nextendo in a game the launcher starts for it, else Infinity.
+static inline bool mk8_menu_nextendo(void) {
+    const char *enabled = getenv("MK8_NEXTENDO_TEST");
+    return enabled && !strcmp(enabled, "1");
+}
+typedef struct { Mk8MenuLabel nextendo, infinity; } Mk8OnlineLabel;
+static inline Mk8MenuLabel mk8_online_label(Mk8OnlineLabel label) {
+    return mk8_menu_nextendo() ? label.nextendo : label.infinity;
+}
+static inline const char *mk8_online_text(Mk8MenuLanguage language, Mk8OnlineLabel label) {
+    return mk8_menu_label(language, mk8_online_label(label));
+}
+static inline Mk8MenuLabel mk8_menu_page(int page) {
+    static const Mk8MenuLabel nextendo = {"Nextendo","Nextendo","Nextendo"};
+    return page==MENU_NEXTENDO && mk8_menu_nextendo() ? nextendo : mk8_menu_pages[page];
+}
+
 enum { HOME_PLAY, HOME_NEXTENDO, HOME_SETTINGS, HOME_EXIT, HOME_COUNT };
 static const enum Mk8MenuPage mk8_home_pages[HOME_COUNT]={MENU_PLAY,MENU_NEXTENDO,MENU_SETTINGS,MENU_EXIT};
 static inline unsigned mk8_home_row(int page) {
@@ -48,6 +67,30 @@ static const Mk8MenuLabel mk8_menu_groups[MENU_SETTINGS_GROUP_COUNT] = {
     {"Quick settings","Rápidos","Ajustes rápidos"}, {"Video","Vídeo","Vídeo"}, {"Audio","Áudio","Audio"},
     {"Controls","Controle","Controles"}, {"Account","Conta","Cuenta"}, {"Mods","Mods","Mods"}
 };
+
+#ifdef _WIN32
+// Both Controls views keep the saved request selectable during setup.
+// The value must still make sense when the footer is hidden.
+static inline const char *mk8_dualsense_value(bool requested, bool verified) {
+    Mk8MenuLanguage lang = mk8_menu_language();
+    if (!requested) return mk8_menu_text(lang, "Off", "Desligado", "Desactivado");
+    if (verified) return mk8_menu_text(lang, "On", "Ligado", "Activado");
+    if (getenv("MK8_RENHDRUM_FAILED"))
+        return mk8_menu_text(lang, "Setup failed", "Falha na instalação", "Error de instalación");
+    return mk8_menu_text(lang, "Pending", "Pendente", "Pendiente");
+}
+static inline const char *mk8_dualsense_help(bool requested, bool verified) {
+    Mk8MenuLanguage lang = mk8_menu_language();
+    if (verified)
+        return mk8_menu_text(lang, "RenHDrum installed. USB or SDL fallback.",
+            "RenHDrum instalado. USB ou SDL.", "RenHDrum instalado. USB o SDL.");
+    if (requested)
+        return mk8_menu_text(lang, "Quit to Desktop, then use the launcher.",
+            "Saia do jogo e abra pelo launcher.", "Sal del juego y ábrelo en el launcher.");
+    return mk8_menu_text(lang, "Downloads RenHDrum on launch (~1 MB).",
+        "Baixa RenHDrum ao abrir o jogo (~1 MB).", "Descarga RenHDrum al iniciar (~1 MB).");
+}
+#endif
 
 static inline const char *mk8_menu_save_error(void) {
     return mk8_menu_text(mk8_menu_language(),

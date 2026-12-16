@@ -14,6 +14,18 @@ static SDL_JoystickID *virtual_ids(int *count) {
 #include "steam_gamepads.c"
 #undef SDL_GetGamepads
 
+// 5-8 player sessions select RawInput and WGI before SDL starts; normal sessions keep SDL's defaults.
+int mk8_eight_players(void) { return 0; }
+static void check_joystick_backends(void) {
+    bool raw = SDL_GetHintBoolean(SDL_HINT_JOYSTICK_RAWINPUT, false), wgi = SDL_GetHintBoolean(SDL_HINT_JOYSTICK_WGI, false);
+    mk8_select_joystick_backends(false);
+    assert(SDL_GetHintBoolean(SDL_HINT_JOYSTICK_RAWINPUT, false) == raw && SDL_GetHintBoolean(SDL_HINT_JOYSTICK_WGI, false) == wgi);
+    mk8_select_joystick_backends(true);
+    assert(SDL_GetHintBoolean(SDL_HINT_JOYSTICK_RAWINPUT, false) && SDL_GetHintBoolean(SDL_HINT_JOYSTICK_WGI, false));
+    SDL_ResetHint(SDL_HINT_JOYSTICK_RAWINPUT);
+    SDL_ResetHint(SDL_HINT_JOYSTICK_WGI);
+}
+
 static SDL_JoystickID fake_motion_target;
 SDL_JoystickID mk8_poll_steam_motion(bool *ambiguous) { *ambiguous = false; return fake_motion_target; }
 void mk8_stop_steam_motion(void) {}
@@ -92,6 +104,9 @@ extern void check_gameinput_title(SDL_JoystickID, SDL_JoystickID, uint32_t *);
 int steam_gamepads_title_test(void) {
 #else
 int main(void) {
+#endif
+#ifndef MK8_TEST_TITLE_INPUT
+    check_joystick_backends();  // (the title run starts after SDL already ran in this process)
 #endif
     assert(mk8_init_window_input() && !input);
     static const GIMethods api_methods = {.read=read_state};

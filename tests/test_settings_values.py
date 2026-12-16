@@ -37,7 +37,7 @@ const char *const g_tunic_colours[N_TUNIC_COLOURS]={"Default"};
 const char *const g_heart_colours[N_HEART_COLOURS]={"Default"};
 static int windows,reboots,notices;
 void mk8_publish_settings(bool overlay,uint64_t ticks);
-void mk8_rumble_set_intensity(int percent) { g_settings.rumble_intensity=percent; }
+void mk8_rumble_set_intensity(int percent) { g_settings.rumble_automatic=false; g_settings.rumble_intensity=percent; }
 void menu_notice(const char *message,double seconds) {
     assert(!strcmp(message,"Settings could not be saved. Check the settings folder, then reopen the Menu and close it to retry."));
     assert(seconds>0); ++notices;
@@ -84,6 +84,38 @@ int main(int argc,char **argv) {
     }
     assert(mk8_settings_input_native());
     mk8_settings_values_context(true); mk8_settings_values_sync();
+#ifdef _WIN32
+    if(argc==4 && !strncmp(argv[3],"usb:",4)) {
+        const char *label="DualSense HD Rumble (USB)";
+        request(SETTINGS_BEGIN,0,0);
+        if (!strcmp(argv[3],"usb:first")) {
+            assert(!find(2,label).current);
+            request(SETTINGS_STEP,find(2,label).id,1);
+            request(SETTINGS_FINISH,0,1);
+            assert(mk8_settings_values_saved()==2 && !reboots);
+            // In-place reboot keeps the host process and its original supervisor state.
+            settings_load();
+            request(SETTINGS_BEGIN,0,0);
+        }
+        Mk8Setting row=find(2,label);
+        assert(row.current && g_settings.dualsense_hd);
+        assert(g_settings.dualsense_verified==(!strcmp(argv[3],"usb:ready")));
+        if (g_settings.dualsense_verified) {
+            assert(!strcmp(row.value,"On") && strstr(row.help,"installed"));
+            assert(find(2,"Rumble intensity").current==50);
+        } else {
+            assert(!strcmp(row.value, getenv("MK8_RENHDRUM_FAILED") ? "Setup failed" : "Pending"));
+            assert(strstr(row.help,"Quit to Desktop") && strstr(row.help,"launcher"));
+            assert(find(2,"Rumble intensity").current==25);
+        }
+        check_tips();
+        request(SETTINGS_STEP,row.id,-1);
+        assert(!strcmp(find(2,label).value,"Off"));
+        request(SETTINGS_STEP,row.id,1);
+        assert(!strcmp(find(2,label).value,row.value));
+        return 0;
+    }
+#endif
     if(argc==4 && !strncmp(argv[3],"theme:",6)) {
         const char *name=argv[3]+6;
         assert(!strcmp(find(0,"Menu theme").value,name));
@@ -120,7 +152,12 @@ int main(int argc,char **argv) {
         assert(g_bind_key[BIND_ZL]==SDL_SCANCODE_SPACE && g_bind_key[BIND_ZR]==SDL_SCANCODE_LALT);
         return 0;
     }
-    assert(mk8_settings_values_count(0)==18 && mk8_settings_values_count(1)==5 && mk8_settings_values_count(2)==23);
+#ifdef _WIN32
+    enum { EXTRA_USB_ROW=1 };
+#else
+    enum { EXTRA_USB_ROW=0 };
+#endif
+    assert(mk8_settings_values_count(0)==18 && mk8_settings_values_count(1)==5 && mk8_settings_values_count(2)==23+EXTRA_USB_ROW);
     Mk8Setting video_row;
     assert(mk8_settings_values_row(MK8_MENU_VIDEO,0,&video_row) && video_row.id==MK8_MENU_THEME);
     assert(mk8_settings_values_row(MK8_MENU_VIDEO,1,&video_row) && video_row.id==MK8_MENU_ASPECT);
@@ -219,6 +256,15 @@ int main(int argc,char **argv) {
     assert(!g_settings.home_opens_menu);
     Mk8Setting rumble=find(2,"Rumble intensity");
     assert(rumble.id==MK8_MENU_RUMBLE_INTENSITY && rumble.kind==SETTING_NUMBER && !strcmp(rumble.value,"25%"));
+#ifdef _WIN32
+    int usb_id=find(2,"DualSense HD Rumble (USB)").id;
+    assert(strstr(find(2,"DualSense HD Rumble (USB)").help,"RenHDrum"));
+    request(SETTINGS_STEP,usb_id,1);
+    assert(!strcmp(find(2,"DualSense HD Rumble (USB)").value,"Pending"));
+    assert(find(2,"Rumble intensity").current==25);
+    request(SETTINGS_STEP,usb_id,-1);
+    assert(find(2,"Rumble intensity").current==25);
+#endif
     request(SETTINGS_STEP,rumble.id,-1);
     assert(g_settings.rumble_intensity==20);
     assert(!mk8_settings_values_request(SETTINGS_SET,rumble.id,101));
@@ -226,6 +272,13 @@ int main(int argc,char **argv) {
     assert(g_settings.rumble_intensity==37 && !strcmp(find(2,"Rumble intensity").value,"37%"));
     request(SETTINGS_SET,rumble.id,0);
     assert(!g_settings.rumble_intensity && !strcmp(find(2,"Rumble intensity").value,"0%"));
+#ifdef _WIN32
+    Mk8Setting hd=find(2,"DualSense HD Rumble (USB)");
+    assert(!hd.current && !g_settings.dualsense_hd);
+    request(SETTINGS_STEP,hd.id,1);
+    assert(g_settings.dualsense_hd && find(2,"DualSense HD Rumble (USB)").current);
+    assert(!find(2,"Rumble intensity").current);
+#endif
     Mk8Setting deadzone=find(2,"Stick dead zone");
     assert(deadzone.id==MK8_MENU_STICK_DEADZONE && deadzone.kind==SETTING_NUMBER);
     assert(deadzone.current==10 && deadzone.minimum==0 && deadzone.maximum==50);
@@ -305,7 +358,7 @@ int main(int argc,char **argv) {
     request(SETTINGS_STEP,find(1,"Movie audio").id,1); assert(!g_settings.movie_audio);
     request(SETTINGS_STEP,find(2,"Game language").id,1); assert(g_settings.language==1);
     request(SETTINGS_STEP,find(2,"Button icons").id,1); assert(g_settings.prompts==1);
-    request(SETTINGS_STEP,find(2,"Mapping device").id,1); assert(mk8_settings_values_count(2)==31);
+    request(SETTINGS_STEP,find(2,"Mapping device").id,1); assert(mk8_settings_values_count(2)==31+EXTRA_USB_ROW);
     check_tips();
     assert(g_bind_key[BIND_ZL]==SDL_SCANCODE_LALT && g_bind_key[BIND_ZR]==SDL_SCANCODE_SPACE);
     request(SETTINGS_ACTIVATE,find(2,"ZL").id,0); assert(mk8_settings_values_capturing());
@@ -380,6 +433,19 @@ int main(int argc,char **argv) {
             env=dict(os.environ,LARECOMP_SETTINGS=str(ini),
                      PATH=str(deps/'bin')+os.pathsep+os.environ.get('PATH',''))
             env.pop('MK8_GAMEPAD_LAYOUT', None)
+            for key in ('MK8_RENHDRUM_DLL','MK8_RENHDRUM_FAILED','MK8_SETTINGS_LANGUAGE'):
+                env.pop(key,None)
+            usb_ini=root/'dual.ini'
+            for mode, flags in [('first',{}), ('pending',{}), ('fail',{'MK8_RENHDRUM_FAILED':'1'}),
+                                ('ready',{'MK8_RENHDRUM_DLL':str(root/'renhdrum.dll')})]:
+                with self.subTest(usb=mode):
+                    result=subprocess.run([exe,usb_ini,root/'missing/settings.ini','usb:'+mode],
+                        env={**env,**flags,'LARECOMP_SETTINGS':str(usb_ini)},capture_output=True,text=True,timeout=25)
+                    self.assertEqual(result.returncode,0,result.stderr[-2000:])
+                    text=usb_ini.read_text()
+                    self.assertIn('dualsense_hd = 1',text)
+                    self.assertNotIn('dualsense_verified',text)
+                    self.assertNotIn('rumble_intensity =',text)
             result=subprocess.run([str(exe),str(ini),str(root/'missing/settings.ini')],env=env,capture_output=True,text=True,timeout=25)
             self.assertEqual(result.returncode,0,result.stderr[-2000:])
             reload=subprocess.run([str(exe),str(ini),str(root/'missing/settings.ini'),'reload'],env=env,capture_output=True,text=True,timeout=25)
@@ -408,6 +474,8 @@ int main(int argc,char **argv) {
             self.assertIn('bloom = 0',text)
             self.assertIn('auto_hide_cursor = 0',text)
             self.assertIn('controller_vibration = 0',text)
+            if os.name == 'nt':
+                self.assertIn('dualsense_hd = 1',text)
             self.assertIn('rumble_intensity = 0',text)
             self.assertIn('camera_distance = 117',text)
             self.assertIn('stick_deadzone = 17',text)

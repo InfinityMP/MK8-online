@@ -16,7 +16,7 @@ typedef struct Mk8JoinDevice {
 static struct {
     int rows, keyboard, listening;
     bool ascending, focused, ambiguous, retry, chose_keyboard;
-    SDL_JoystickID slots[4][2], first, second;
+    SDL_JoystickID slots[1 + EXTRA_PADS][2], first, second;
     Mk8JoinDevice *devices;
 } mk8_editor;
 
@@ -30,7 +30,7 @@ static struct {
     int listening, row, other;
     enum Mk8EditCommand command;
     bool pending, committing, combined;
-    uint16_t names[4][80];
+    uint16_t names[1 + EXTRA_PADS][80];
 } mk8_mail;
 
 bool mk8_edit_command(enum Mk8EditCommand command, int row, int other) {
@@ -49,10 +49,11 @@ bool mk8_edit_command(enum Mk8EditCommand command, int row, int other) {
     return ok;
 }
 
-enum Mk8EditState mk8_edit_view(uint16_t names[4][80], int *listening_row) {
+enum Mk8EditState mk8_edit_view(uint16_t names[][80], unsigned capacity, int *listening_row) {
     SDL_LockSpinlock(&mk8_edit_lock);
     enum Mk8EditState state = mk8_mail.state;
-    if (names) memcpy(names, mk8_mail.names, sizeof mk8_mail.names);
+    if (capacity > 1 + EXTRA_PADS) capacity = 1 + EXTRA_PADS;
+    if (names) memcpy(names, mk8_mail.names, capacity * sizeof mk8_mail.names[0]);
     if (listening_row) *listening_row = mk8_mail.listening;
     SDL_UnlockSpinlock(&mk8_edit_lock);
     return state;
@@ -87,7 +88,7 @@ static uint64_t mk8_edit_pad_navigation(Mk8JoinDevice *left, Mk8JoinDevice *righ
 
 static void mk8_edit_publish(enum Mk8EditState state) {
     if (mk8_title_observing) return;
-    uint16_t names[4][80] = {0};
+    uint16_t names[1 + EXTRA_PADS][80] = {0};
     bool combined = false;
     for (int row = 0; row < mk8_editor.rows; row++) {
         Mk8JoinDevice *left = mk8_edit_device(mk8_editor.slots[row][0]);
@@ -321,7 +322,7 @@ static void mk8_edit_detach(SDL_JoystickID id) {
     SDL_free(gone);
     if (mk8_editor.first == id || mk8_editor.second == id || mk8_editor.ambiguous)
         mk8_edit_listen(mk8_editor.listening, mk8_editor.ascending);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i <= EXTRA_PADS; i++)
         if (mk8_editor.slots[i][0] == id || mk8_editor.slots[i][1] == id)
             mk8_editor.slots[i][0] = mk8_editor.slots[i][1] = 0;
 }
@@ -366,7 +367,7 @@ static bool mk8_edit_commit(void) {
         if (!mk8_editor.slots[i][0] && i != mk8_editor.keyboard) return false;
     }
     // Keep spare devices in their live slots unless a player in this session claimed them.
-    for (int i = mk8_editor.rows; i < 4; i++) {
+    for (int i = mk8_editor.rows; i <= EXTRA_PADS; i++) {
         SDL_Gamepad *primary = *mk8_primary_slot(i);
         SDL_JoystickID left = primary ? SDL_GetGamepadID(primary) : 0;
         SDL_JoystickID right = mk8_partner[i] ? SDL_GetGamepadID(mk8_partner[i]) : 0;
@@ -396,7 +397,7 @@ static void mk8_edit_process(void) {
     enum Mk8EditState state = MK8_EDIT_READY;
     if (action == MK8_EDIT_BEGIN) {
         mk8_edit_end();
-        if (row < 2 || row > 4 || input_user_blocked(NULL)) {
+        if (row < 2 || row > 1 + EXTRA_PADS || input_user_blocked(NULL)) {
             mk8_edit_publish(MK8_EDIT_FAILED);
             return;
         }

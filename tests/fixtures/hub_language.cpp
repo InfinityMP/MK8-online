@@ -74,7 +74,13 @@ static Mk8Social social;
 void nextendo_status(NxStatus *out) { *out=state; }
 uint64_t nextendo_pid() { return 0; }
 bool nextendo_username(char *,size_t) { return false; }
-NetBackend net_backend() { return online ? NET_BACKEND_NEXTENDO : NET_BACKEND_OURS; }
+static bool infinity;
+NetBackend net_backend() { return infinity ? NET_BACKEND_INFINITY : online ? NET_BACKEND_NEXTENDO : NET_BACKEND_OURS; }
+static uint64_t seconds;
+uint64_t plat_now_ns(void) { return seconds*1000000000ull; }
+bool mk8_infinity_friends(Mk8Social *out) {
+    out->count=1; strcpy(out->friends[0].name,"Ana"); out->friends[0].presence=2; return true;
+}
 static int refreshes;
 void mk8_social_refresh() { ++refreshes; }
 void mk8_social_snapshot(Mk8Social *out) { *out=social; }
@@ -90,7 +96,33 @@ int main(int argc,char **) {
     g_font=g_font_big=io.Fonts->AddFontDefault();
     unsigned char *pixels; int width,height;
     io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
-    if (argc>1) { check_native_pages(); check_quit_back(); ImGui::DestroyContext(); return 0; }
+    if (argc>1) {
+        check_native_pages(); check_infinity_pages(); check_quit_back();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        auto frame = [](bool modal=false) {
+            ImGui::NewFrame();
+            ImGui::Begin("Menu"); ImGui::Button("Play");
+            if (modal) ImGui::OpenPopup("Confirm");
+            if (ImGui::BeginPopupModal("Confirm")) ImGui::EndPopup();
+            ImGui::End();
+            ImGui::Render();
+        };
+        frame(); frame();
+        io.AddKeyEvent(ImGuiKey_GamepadFaceLeft, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        io.AddKeyEvent(ImGuiKey_GamepadFaceLeft, false);
+        frame();
+        io.AddKeyEvent(ImGuiKey_GamepadFaceLeft, true);
+        frame(true);
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        ImGui::DestroyContext();
+        return 0;
+    }
     ImGui::NewFrame();
     const char *aspect="ASPECT RATIO", *wide="Ultrawide (experimental)";
     const float fs=ImGui::GetFontSize();

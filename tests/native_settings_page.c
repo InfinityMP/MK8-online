@@ -23,7 +23,7 @@ static int back_pulses, button_pulses, cursor_pulses, open_sounds, select_sounds
 static float cursor_x, cursor_y, cursor_width, cursor_height;
 static uint64_t popup_buttons;
 uint64_t mk8_controller_p1_navigation(void) { return popup_buttons; }
-static uint16_t popup_names[4][80]={{'P','r','o'}, {'L',' ','+',' ','R'}, {'L'}, {'R'}};
+static uint16_t popup_names[8][80]={{'P','r','o'}, {'L',' ','+',' ','R'}, {'L'}, {'R'}, {'P','5'}, {'P','6'}, {'P','7'}, {'P','8'}};
 void mk8_controller_names(uint16_t out[4][80]) { memcpy(out,popup_names,sizeof popup_names); }
 static enum Mk8EditCommand last_edit;
 static enum Mk8EditState editor_state;
@@ -45,8 +45,8 @@ bool mk8_edit_command(enum Mk8EditCommand cmd,int row,int other) {
     }
     return true;
 }
-enum Mk8EditState mk8_edit_view(uint16_t names[4][80],int *row) {
-    if(names) memcpy(names,popup_names,sizeof popup_names);
+enum Mk8EditState mk8_edit_view(uint16_t names[][80],unsigned capacity,int *row) {
+    if(names) { assert(capacity<=8); memcpy(names,popup_names,capacity*sizeof popup_names[0]); }
     if(row) *row=edit_row;
     return editor_state;
 }
@@ -56,7 +56,10 @@ bool mk8_edit_has_pair(void) { return assigned_pair; }
 static uint16_t last_name[80],last_footer_unit[80];
 static char last_hint[41];
 static uint16_t shown_tips[2][41];
-static wchar_t shown_title[41], shown_cancel[41];
+static uint16_t shown_title[41], shown_cancel[41];
+static unsigned text16len(const uint16_t *s) { unsigned n=0; while(s[n]) n++; return n; }
+static int text16cmp(const uint16_t *a,const uint16_t *b) { while(*a && *a==*b) { a++; b++; } return *a-*b; }
+static void text16cpy(uint16_t *out,const uint16_t *s) { do { *out++=*s; } while(*s++); }
 static char key_strings[4][41],action_strings[4][41];
 #define TEST_KEYCAP(i) (HEAP_BASE+16400+(i)*400)
 static struct Mk8ControlTips fixed_tips={MK8_TIP_KEYBOARD,{"Enter","Esc","","","","Up","Down","Left","Right"}},
@@ -67,8 +70,8 @@ void mk8_controller_hold_extra_inputs(void) { ++extra_holds; }
 static int32_t tx,ty;
 static uint64_t now, revision;
 static bool publish_during_row;
-static char rendered[SETTINGS_VISIBLE+1][80];
-static char rendered_labels[SETTINGS_VISIBLE+1][80];
+static char rendered[9][80];
+static char rendered_labels[9][80];
 static Mk8Setting catalogue[SETTINGS_CATEGORIES][13];
 static int counts[]={13,4,2,5};
 static bool in_main=true;
@@ -197,10 +200,10 @@ void guest_call(Cpu *c,uint64_t address) {
     } else if(address==0x70008ade34ull) {
         assert(c->x[0]==HEAP_BASE+11700 || c->x[0]==HEAP_BASE+12064 || c->x[0]==HEAP_BASE+12200 || c->x[0]==HEAP_BASE+15100 || c->x[0]==HEAP_BASE+3500 || c->x[0]==HEAP_BASE+3700 ||
                (c->x[0]>=HEAP_BASE+26000 && c->x[0]<HEAP_BASE+28240) || c->x[0]==HEAP_BASE+14680 ||
-               (c->x[0]>=HEAP_BASE+1256 && c->x[0]<=HEAP_BASE+2280 && (c->x[0]-HEAP_BASE-1000)%256==0) ||
-               (c->x[0]>=HEAP_BASE+2256 && c->x[0]<=HEAP_BASE+3280 && (c->x[0]-HEAP_BASE-2000)%256==0) ||
+               (c->x[0]>=HEAP_BASE+1256 && c->x[0]<=HEAP_BASE+3048 && (c->x[0]-HEAP_BASE-1000)%256==0) ||
+               (c->x[0]>=HEAP_BASE+2256 && c->x[0]<=HEAP_BASE+4048 && (c->x[0]-HEAP_BASE-2000)%256==0) ||
                (c->x[0]>=HEAP_BASE+16256 && c->x[0]<HEAP_BASE+19100) || (c->x[0]>=HEAP_BASE+14400 && c->x[0]<=HEAP_BASE+14600) ||
-               (c->x[0]>=HEAP_BASE+12400 && c->x[0]<=HEAP_BASE+12400+SETTINGS_VISIBLE*128));
+               (c->x[0]>=HEAP_BASE+12400 && c->x[0]<=HEAP_BASE+12400+8*128));
         memcpy((void *)(uintptr_t)(c->x[0]+0x30),(void *)(uintptr_t)c->x[1],12);
     } else if(address==0x70008ade58ull) {
         memcpy((void *)(uintptr_t)(c->x[0]+0x50),(void *)(uintptr_t)c->x[1],8);
@@ -272,9 +275,9 @@ void guest_call(Cpu *c,uint64_t address) {
     else if(address==0x70008adc54ull) {
         text_calls++;
         if(c->x[0]==HEAP_BASE+3600 || c->x[0]==HEAP_BASE+3700) {
-            const wchar_t *label=(void *)(uintptr_t)c->x[1];
-            assert(wcslen(label)<sizeof shown_title/sizeof *shown_title);
-            wcscpy(c->x[0]==HEAP_BASE+3600 ? shown_title : shown_cancel,label);
+            const uint16_t *label=(void *)(uintptr_t)c->x[1];
+            assert(text16len(label)<sizeof shown_title/sizeof *shown_title);
+            text16cpy(c->x[0]==HEAP_BASE+3600 ? shown_title : shown_cancel,label);
         }
         for(unsigned i=0;i<4;i++) if(c->x[0]==TEST_KEYCAP(i)+128 || c->x[0]==TEST_KEYCAP(i)+256) {
             const uint16_t *s=(void *)(uintptr_t)c->x[1];
@@ -291,7 +294,8 @@ void guest_call(Cpu *c,uint64_t address) {
             memcpy(shown_tips[line],s,(n+1)*sizeof *s);
             if(!line) for(unsigned i=0;i<=n;i++) last_hint[i]=(char)s[i];
         }
-        for(unsigned i=0;i<=SETTINGS_VISIBLE;i++) if(c->x[0]==HEAP_BASE+2000+i*256) {
+        for(unsigned i=0;i<=8;i++) assert(c->x[0]!=HEAP_BASE+4000+i*512);
+        for(unsigned i=0;i<=8;i++) if(c->x[0]==HEAP_BASE+2000+i*256) {
             const uint16_t *s=(void *)(uintptr_t)c->x[1]; unsigned n=0;
             if(i==2) memcpy(last_name,s,sizeof last_name);
             if(i==5) {
@@ -300,7 +304,7 @@ void guest_call(Cpu *c,uint64_t address) {
             }
             for(;s[n] && n<79;n++) rendered[i][n]=(char)s[n]; rendered[i][n]=0;
         }
-        for(unsigned i=1;i<=SETTINGS_VISIBLE;i++) if(c->x[0]==HEAP_BASE+1000+i*256) {
+        for(unsigned i=1;i<=8;i++) if(c->x[0]==HEAP_BASE+1000+i*256) {
             const uint16_t *s=(void *)(uintptr_t)c->x[1]; unsigned n=0;
             for(;s[n] && n<79;n++) rendered_labels[i][n]=(char)s[n]; rendered_labels[i][n]=0;
         }
@@ -673,7 +677,11 @@ static void check_play_routes(void) {
     assert(exiting && decide_sounds==confirms+1 && cancel_sounds==cancels);
     mii_available=rooms_available=false;
 }
-static void open_page(void) { decided=true; mk8_settings_page_tick(HEAP_BASE,true); now+=160000000; sample(0); assert(active && !entering); }
+static void open_page(void) {
+    for(unsigned i=6;i<=8;i++) ST8(HEAP_BASE+12400+i*128+0x58,1); // As the layout shows them.
+    decided=true; mk8_settings_page_tick(HEAP_BASE,true); now+=160000000; sample(0); assert(active && !entering);
+    for(unsigned i=6;i<=8;i++) assert(!(LD8(HEAP_BASE+12400+i*128+0x58)&1));
+}
 static void apply_number(const char *s) { for(;*s;s++) assert(mk8_settings_page_key(*s)); mk8_settings_page_key(13); sample(0); }
 static void popup_key(uint64_t manager,uint64_t key) {
     popup_buttons=key; mk8_settings_page_frame(manager);
@@ -683,17 +691,38 @@ static void popup_key(uint64_t manager,uint64_t key) {
         now+=160000000; mk8_settings_page_frame(manager);
     }
 }
+static void popup_step_key(uint64_t key) {
+    popup_buttons=key; controller_step(&cpu,editor_state,edit_row);
+    popup_buttons=0; controller_step(&cpu,editor_state,edit_row);
+}
+static unsigned raced_course(const char *path) {
+    unsigned course=0;
+    FILE *f=fopen(path,"r");
+    if(f) { assert(fscanf(f,"%u",&course)==1); fclose(f); }
+    return course;
+}
+static void check_race_report(const char *path) {
+    ++now; infinity_race_report(false); assert(raced_course(path)==27); // at most once a second
+    now+=1000000000; infinity_race_report(false); assert(!raced_course(path));
+    assert(!remove(path));
+    now+=1000000000; infinity_race_report(false); assert(!fopen(path,"r")); // only what changed
+}
 static void check_shared_race(uint64_t manager) {
     const uint64_t node=HEAP_BASE+29000, scene=HEAP_BASE+29120, context=HEAP_BASE+29760;
     const uint64_t config=HEAP_BASE+30400, rules=HEAP_BASE+30600;
+    const char *race=getenv("RECOMP_INFINITY_RACE");
     game_root=MAIN_BASE+0x133ebd0;
     root_node=node; ST64(node+8,scene);
     root_context=context; ST64(context+0x240,config); ST64(config+0x10,rules);
     // A lobby can advance while its settings page is open and the render queue is full.
     assert(mk8_settings_page_active());
     ST32(scene+0x184,4); ST32(rules+8,1); ST32(rules+0x188,2);
+    ST32(rules+0x1a0,27); now+=1000000000;
+    assert(!raced_course(race)); // nothing is written before a race
     int cancels=cancel_sounds;
     finish_queue_full=true; save_state=0; mk8_settings_page_frame(manager);
+    assert(raced_course(race)==27);
+    check_race_report(race);
     assert(!mk8_settings_page_active() && save_state==1 && finish_mode==SETTINGS_DETACHED);
     assert(cancel_sounds==cancels);
     finish_queue_full=false;
@@ -1002,7 +1031,7 @@ static void check_controller_footer(uint64_t manager) {
         popup_open(manager);
         assert(controller_rows==(unsigned)count && !(LD8(HEAP_BASE+12400+(count+1)*128+0x58)&1));
         for(int j=0;j<count;j++) popup_key(manager,1ull<<15);
-        assert(controller_focus==4);
+        assert(controller_focus==count);
         popup_key(manager,1ull<<13); assert(controller_focus==count-1);
         popup_key(manager,2); assert(!mk8_controller_layout_active() && cursor_mask==6);
     }
@@ -1015,11 +1044,11 @@ static void check_controller_footer(uint64_t manager) {
     popup_key(manager,1);
     assert(last_edit==MK8_EDIT_ASSIGN && edit_row==2);
     editor_state=MK8_EDIT_AMBIGUOUS; mk8_settings_page_frame(manager);
-    assert(!wcscmp((const wchar_t *)shown_tips[0],L"Release all. One player holds \ue0a4 + \ue0a5."));
+    assert(!text16cmp((const uint16_t *)shown_tips[0],u"Release all. One player holds \ue0a4 + \ue0a5."));
     editor_state=MK8_EDIT_NEED_LEFT; mk8_settings_page_frame(manager);
-    assert(!wcscmp((const wchar_t *)shown_tips[0],L"Hold \ue0a5. Press \ue0a4 on the left Joy-Con."));
+    assert(!text16cmp((const uint16_t *)shown_tips[0],u"Hold \ue0a5. Press \ue0a4 on the left Joy-Con."));
     editor_state=MK8_EDIT_NEED_RIGHT; mk8_settings_page_frame(manager);
-    assert(!wcscmp((const wchar_t *)shown_tips[0],L"Hold \ue0a4. Press \ue0a5 on the right Joy-Con."));
+    assert(!text16cmp((const uint16_t *)shown_tips[0],u"Hold \ue0a4. Press \ue0a5 on the right Joy-Con."));
     editor_state=MK8_EDIT_PAIR_HELD; mk8_settings_page_frame(manager);
     assert(!strcmp(last_hint,"Release both shoulder buttons to join."));
     popup_key(manager,1ull<<14); popup_key(manager,1);
@@ -1084,8 +1113,8 @@ static void check_controller_footer(uint64_t manager) {
     join_players=4; join_keyboard=true; editor_state=MK8_EDIT_LISTEN; edit_row=1;
     mk8_settings_page_frame(manager);
     assert(controller_visible && controller_rows==4 && controller_focus==1);
-    assert(!wcscmp(shown_title,L"Player 2: \ue0a4 + \ue0a5 to join"));
-    assert(!wcscmp(shown_cancel,L"\ue001 Cancel"));
+    assert(!text16cmp(shown_title,u"Player 2: \ue0a4 + \ue0a5 to join"));
+    assert(!text16cmp(shown_cancel,u"\ue001 Cancel"));
     check_keycap(0,"SL","+"); check_keycap(1,"SR","Join sideways");
     check_keycap(2,"Enter","Join keyboard");
     assert((LD8(HEAP_BASE+12200+0x58)&1) && open_sounds==opens+1);
@@ -1115,7 +1144,7 @@ static void check_controller_footer(uint64_t manager) {
     mk8_settings_page_frame(manager);
     assert(controller_focus==3 && open_sounds==opens+1);
     assert(!(LD8(HEAP_BASE+14600+0x58)&1));
-    assert(!wcscmp(shown_title,L"Player 4: choose how to join"));
+    assert(!text16cmp(shown_title,u"Player 4: choose how to join"));
     assert(!shown_tips[0][0]);
     assert(!strcmp(action_strings[0],"Controller or paired Joy-Cons") && !strcmp(action_strings[1],"Sideways Joy-Con"));
     assert(pane_float(panes->action_labels[0],0x34)>pane_float(panes->action_labels[1],0x34));
@@ -1150,12 +1179,12 @@ static void check_controller_footer(uint64_t manager) {
     editor_state=MK8_EDIT_READY; edit_row=-1;
     mk8_settings_page_frame(manager);
     assert(controller_focus==4 && !(LD8(HEAP_BASE+14600+0x58)&1) && cursor_x==0 && cursor_y==-246);
-    assert(!wcscmp(shown_cancel,L"\ue000 OK"));
+    assert(!text16cmp(shown_cancel,u"\ue000 OK"));
     assert(mk8_controller_pointer(640,606,2)); mk8_settings_page_frame(manager);
     assert(editor_state==MK8_EDIT_READY); // Releasing the earlier Cancel press cannot click OK.
     for(unsigned i=0;i<4;i++) assert(!(LD8(panes->join_buttons[i]+0x58)&1));
     for(unsigned i=0;i<2;i++) assert(!(LD8(panes->join_plus[i]+0x58)&1));
-    assert(!wcscmp((const wchar_t *)shown_tips[1],L"\ue000 OK"));
+    assert(!text16cmp((const uint16_t *)shown_tips[1],u"\ue000 OK"));
     panes->symbol_help=panes->symbol_dialog=HEAP_BASE+14400;
     panes->symbol_parts[0][0]=HEAP_BASE+26000; panes->symbol_parts[1][1]=HEAP_BASE+26128;
     panes->symbol_parts[2][1]=HEAP_BASE+26256; panes->symbol_parts[4][1]=HEAP_BASE+26384;
@@ -1165,11 +1194,11 @@ static void check_controller_footer(uint64_t manager) {
     editor_state=MK8_EDIT_LISTEN; edit_row=2; join_keyboard=false;
     mk8_settings_page_frame(manager);
     assert(panes->shown_symbols[2]==panes->symbol_parts[2][1] && panes->shown_symbols[4]==panes->symbol_parts[4][1]);
-    assert(!wcscmp(shown_cancel,L"Cancel"));
+    assert(!text16cmp(shown_cancel,u"Cancel"));
     popup_tips=(struct Mk8ControlTips){MK8_TIP_PLAYSTATION,{"Cross","Circle"}};
     mk8_settings_page_frame(manager);
     assert(!panes->shown_symbols[2] && !panes->shown_symbols[4] && !(LD8(panes->keycaps[2]+0x58)&1));
-    assert(!strcmp(action_strings[2],"Circle Cancel") && !wcscmp(shown_cancel,L"Circle Cancel"));
+    assert(!strcmp(action_strings[2],"Circle Cancel") && !text16cmp(shown_cancel,u"Circle Cancel"));
     join_keyboard=true;
     mk8_settings_page_frame(manager);
     check_keycap(2,"Enter","Join keyboard");
@@ -1178,7 +1207,7 @@ static void check_controller_footer(uint64_t manager) {
     for(unsigned i=0;i<2;i++) {
         editor_state=i ? MK8_EDIT_NEED_RIGHT : MK8_EDIT_NEED_LEFT;
         mk8_settings_page_frame(manager);
-        assert(!wcscmp(shown_title,L"Player 3: pair Joy-Cons"));
+        assert(!text16cmp(shown_title,u"Player 3: pair Joy-Cons"));
         assert(!strcmp(action_strings[3],"Press") && !strcmp(last_hint,"on other Joy-Con to pair."));
         assert(panes->shown_symbols[3]==panes->symbol_parts[3][4+i]);
         assert(pane_float(panes->action_labels[3],0x30)<pane_float(panes->shown_symbols[3],0x30));
@@ -1215,6 +1244,69 @@ static void check_controller_footer(uint64_t manager) {
     ST32(manager+0xb50,1);
     mk8_settings_page_frame(manager);
     assert(!controller_visible && !(LD8(HEAP_BASE+12200+0x58)&1) && cursor_mask==6);
+
+    // Eight-seat enrollment has eight distinct rows and keeps its footer below the roster.
+    join_players=8; join_keyboard=true; editor_state=MK8_EDIT_LISTEN; edit_row=4;
+    popup_names[1][0]='L';
+    mk8_settings_page_frame(manager);
+    assert(controller_visible && controller_rows==8 && controller_focus==4 && cursor_y==-5);
+    assert(!text16cmp(shown_title,u"Player 5: choose how to join"));
+    for(int row=0;row<8;row++) {
+        assert(LD8(HEAP_BASE+12400+(row+1)*128+0x58)&1);
+        assert(pane_float(HEAP_BASE+12400+(row+1)*128,0x34)==195-row*50);
+        assert(pane_float(HEAP_BASE+12400+(row+1)*128,0x48)==.82f);
+        char player[16]; snprintf(player,sizeof player,"Player %d",row+1);
+        assert(!strcmp(rendered_labels[row+1],player));
+        static const char *const device_names[]={"Pro","L + R","L","R","P5","P6","P7","P8"};
+        assert(!strcmp(rendered[row+1],device_names[row]));
+    }
+    float roster_bottom=pane_float(HEAP_BASE+12400+8*128,0x34)-60*.82f/2;
+    // The two-line checker is top-anchored and the footer's visible button is 90 units tall.
+    float hint_top=pane_float(HEAP_BASE+14400,0x34)+2*.55f;
+    float footer_top=pane_float(HEAP_BASE+14500,0x34)+90/2;
+    assert(roster_bottom>hint_top);
+    assert(hint_top-112*.55f>footer_top);
+    assert(pane_float(HEAP_BASE+14500,0x34)==-305);
+    assert(mk8_controller_pointer(640,595,1) && mk8_controller_pointer(640,595,2));
+    assert(atomic_load(&controller_click)==-1);
+    for(int row=5;row<8;row++) {
+        edit_row=row; mk8_settings_page_frame(manager);
+        assert(controller_focus==row && cursor_y==195-row*50);
+    }
+    assert(!text16cmp(shown_title,u"Player 8: choose how to join"));
+    editor_state=MK8_EDIT_READY; edit_row=-1; mk8_settings_page_frame(manager);
+    assert(controller_focus==8 && cursor_x==0 && cursor_y==-305);
+    assert(mk8_controller_pointer(640,700,1) && mk8_controller_pointer(640,700,2));
+    button_done=false;
+    mk8_settings_page_frame(manager);
+    assert(controller_visible && last_edit==MK8_EDIT_APPLY);
+    join_players=0; mk8_settings_page_frame(manager);
+    assert(controller_visible);
+    now+=80000000; mk8_settings_page_frame(manager);
+    assert(controller_visible && reveal>.45f && reveal<.55f);
+    now+=80000000; mk8_settings_page_frame(manager);
+    assert(!controller_visible);
+    controller_entry_players=8; editor_state=MK8_EDIT_CLOSED;
+    controller_preview=true; controller_rows=8; controller_layout(&cpu,false);
+    assert(controller_visible && controller_rows==8 && controller_focus==0);
+    assert(mk8_controller_pointer(640,485,1) && mk8_controller_pointer(640,485,2));
+    controller_layout(&cpu,false);
+    assert(controller_panel==ROW_ACTIONS && action_player==7);
+    assert(pane_float(HEAP_BASE+12400+128,0x34)==145);
+    assert(pane_float(HEAP_BASE+12400+128,0x48)==1.f);
+    assert(!(LD8(HEAP_BASE+12400+5*128+0x58)&1));
+    assert(pane_float(HEAP_BASE+14500,0x34)==-246);
+    popup_step_key(2);
+    assert(controller_panel==PLAYERS && controller_focus==7);
+    popup_step_key(4);
+    assert(mk8_controller_pointer(640,135,1) && mk8_controller_pointer(640,135,2));
+    controller_layout(&cpu,false);
+    assert(last_edit==MK8_EDIT_SWAP && edit_row==7 && edit_other==0);
+    mk8_controller_pointer(-1,-1,0); controller_focus=7;
+    popup_step_key(1ull<<15);
+    assert(controller_focus==8 && cursor_x==-200 && cursor_y==-305);
+    popup_step_key(2);
+    assert(last_edit==MK8_EDIT_CANCEL);
     native_style=true;
 }
 int main(void) {
@@ -1272,7 +1364,7 @@ int main(void) {
     ST32(HEAP_BASE+14000+0x48,107); ST8(HEAP_BASE+12000+0x58,1); ST64(HEAP_BASE+10000+0x1d0,HEAP_BASE+11000);
     for(unsigned i=0;i<4;i++) ST64(owner+0x1d0+8*i,HEAP_BASE+11000+i*224);
     ST64(top+0x448,panes->root);
-    for(unsigned i=0;i<=SETTINGS_VISIBLE;i++) { panes->labels[i]=HEAP_BASE+1000+i*256; panes->values[i]=HEAP_BASE+2000+i*256; panes->rows[i]=HEAP_BASE+4000+i*512; }
+    for(unsigned i=0;i<=8;i++) { panes->labels[i]=HEAP_BASE+1000+i*256; panes->values[i]=HEAP_BASE+2000+i*256; panes->rows[i]=HEAP_BASE+4000+i*512; }
     Cpu saved=cpu; mk8_settings_page_tick(HEAP_BASE,true);
     check_keycap(0,"Enter","Select"); check_keycap(1,"Esc","Close");
     assert(pane_float(panes->hint_single,0x54)==56 && (LD8(panes->hint_single+0x58)&1) && !(LD8(panes->hint_double+0x58)&1));

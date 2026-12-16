@@ -480,8 +480,24 @@ async function fetchLibrary(){
   }catch(e){i18n.text(el('mii-library-status'),e.message);}
   finally{el('mii-library-download').disabled=false;}
 }
+// Don't allocate WebGL contexts or load the parts library on unrelated screens.
+let previewStart;
+async function startPreview(){
+  try{setupStage();}catch(e){
+    console.warn('Mii preview could not start:',e);
+    stage?.renderer.dispose();
+    stage=null;
+    status('A prévia 3D do Mii não abriu neste PC (WebGL indisponível). Você ainda pode criar e salvar o Mii.');
+  }
+  const ready=await loadFFL();
+  if(stage)loadBodies();
+  if(ready){openTab(tab);scheduleStage();}
+}
 async function autoLibrary(){
   if(!creatorReady||el('miis').hidden)return;
+  if(!previewStart)previewStart=startPreview();
+  await previewStart;
+  if(el('miis').hidden)return;
   if(libraryReady)return prepareForGame({onlyMissing:true});
   await downloadLibrary();
 }
@@ -534,15 +550,6 @@ for(const [key,label] of TABS){
   try{
     for(const f of await api('mii/fields'))schema.set(f.offset,f);
     await load();
-    try{setupStage();}catch(e){
-      console.warn('Mii preview could not start:',e);
-      stage?.renderer.dispose();
-      stage=null;
-      status('A prévia 3D do Mii não abriu neste PC (WebGL indisponível). Você ainda pode criar e salvar o Mii.');
-    }
-    const ready=await loadFFL();
-    if(stage)loadBodies();
-    if(ready){openTab(tab);scheduleStage();}
     creatorReady=true;autoLibrary();
   }catch(e){status(e.message);}
 })();

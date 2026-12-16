@@ -49,7 +49,8 @@ class TextureMemoTests(unittest.TestCase):
             pre = text[text.index('    VkDescriptorImageInfo fii[64];'):text.index('    snap_reason = "draw-depthwrite";')]
             late = text[text.index('    for (int i = 0;', text.index('uint64_t prof_tx_ =')):text.index('    if (prof) prof_tex +=')]
             hashing = text[text.index('static uint64_t hash_words('):text.index('static uint64_t hmix(')]
-            snapshots = text[text.index('static NvnTexture *snap_tex[8];'):text.index('typedef struct { NvnTexture *key;')]
+            snap = text.index('NvnTexture *snap_tex[8];')  # (px_thread_state.py may make the snapshots _Thread_local)
+            snapshots = text[text.rindex('\n', 0, snap) + 1:text.index('typedef struct { NvnTexture *key;')]
             # (toolchain/texture_pool.py) the pool entry a sampler reads; no cube history in this fixture
             lookup = text[text.index('// MK8 (toolchain/texture_pool.py): the entry a sampler reads'):text.index('static NvnTexture *shader_texture_object(')]
             fixture = r'''
@@ -59,6 +60,15 @@ class TextureMemoTests(unittest.TestCase):
 #include <vulkan/vulkan.h>
 #include "nvn/nvn.h"
 #include "nvn/maxwell/shader.h"
+#define MK8_TEX_GUARD() ((void)0)  /* (texture_threads.py: the textures lock; one thread here) */
+static int mk8hz_on;  /* (px_hazards.py: MK8_PX_HAZARDS off) */
+static void mk8hz_snap_inval(int i) { (void)i; }
+static void mk8hz_sample(NvnTexture *t) { (void)t; }
+static int mk8pm_on;  /* (px_premark.py: MK8_PX_PREMARK off) */
+static void mk8pm_sample(NvnTexture *t) { (void)t; }
+static bool mk8_tex_threaded;  /* (px_tex_fast.py: no parallel phase, every lookup checks its texture) */
+static bool mk8px_phase_now(void) { return false; }
+#define MK8_DP_SCOPE(kind) ((void)0)  /* (draw_profile.inc: MK8_DRAW_PROFILE off) */
 static struct { uint64_t tex[6][32]; NvnDescPool *tpool,*spool; } st;
 static int naliases,nfeedback;
 typedef struct { VkImageView depth;bool failed; } Mk8ShadowArrayResult;

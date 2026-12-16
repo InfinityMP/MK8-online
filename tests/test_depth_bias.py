@@ -27,6 +27,8 @@ HARNESS = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#define MK8_TEX_GUARD() ((void)0)  /* (texture_threads.py: the textures lock; one thread here) */
+#define MK8_DP_CALL(kind, call) (call)  /* (draw profile off) */
 typedef uint32_t VkBool32;
 typedef int VkCommandBuffer;
 typedef struct { bool scalable; float sx, sy; } TexBackend;

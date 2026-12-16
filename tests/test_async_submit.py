@@ -60,6 +60,8 @@ int mk8_textures_release_range(uint64_t lo, uint64_t hi, uint64_t *bytes) {
     *bytes = 4096; releases++; order[norder++] = 'R'; return 1;
 }
 void backend_prefetch(const uint64_t *h, int n) { (void)h; (void)n; }
+bool backend_prefetch_async(const uint64_t *h, int n) { (void)h; (void)n; return false; }  // (toolchain/prefetch_thread.py: serial scan)
+void backend_prefetch_join(void) {}
 void backend_execute(uint64_t h) { order[norder++] = (char)('a' + ((CmdRec *)(uintptr_t)h)->x[6]); seq++; }
 static int drains, translator_marked;  // (toolchain/texture_release_thread.py)
 void mk8_texture_translator_thread(void) { translator_marked++; }

@@ -14,7 +14,9 @@ from pathlib import Path
 
 ASPECT_OLD = 'static VkImage mk8_snap_sources[8];'
 ASPECT_NEW = ('static VkImage mk8_snap_sources[8];\n'
-              'static VkImageAspectFlags mk8_snap_aspect[8];  // MK8 (toolchain/snapshot_precise.py)')
+              '// MK8 (toolchain/snapshot_precise.py): per thread, like the slots it describes (px_thread_state.py makes them\n'
+              '// thread-local for the parallel translation; with one translation thread it is a plain array)\n'
+              'static _Thread_local VkImageAspectFlags mk8_snap_aspect[8];')
 
 INVALIDATE_OLD = 'static void snapshots_invalidate(NvnTexture *t) {'
 INVALIDATE_NEW = '''static bool mk8_snap_precise(void) {  // MK8 (toolchain/snapshot_precise.py)

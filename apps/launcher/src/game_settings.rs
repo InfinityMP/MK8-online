@@ -134,31 +134,55 @@ pub fn read(local: &Path, _build: MenuBuild) -> Result<Value> {
     if std::env::var("MK8_SPLITSCREEN_60FPS").as_deref() == Ok("1") {
         values.insert("split_screen_60fps".into(), json!("1"));
     }
+    if std::env::var("MK8_EIGHT_PLAYERS").is_ok_and(|value| !value.is_empty() && value != "0") {
+        values.insert("eight_players".into(), json!("1"));
+    }
     let mut legacy_vibration = None;
     let mut rumble = None;
+    let mut has_rumble = false;
     for line in contents(&path(local)?)?.lines() {
         if let Some((key, value)) = entry(line) {
             if key == "controller_vibration" {
                 legacy_vibration = Some(if value == "0" { 0 } else { 100 });
             } else if key == "rumble_intensity" {
+                has_rumble = true;
                 rumble = rumble_percent(value);
             } else if let Some(slot) = values.get_mut(key) {
-                let value =
-                    if matches!(key, "split_screen_60fps" | "frame_skipping") && value != "1" {
-                        "0"
-                    } else if (key == "bloom" || key == "course_music") && value != "0" {
-                        "1"
-                    } else {
-                        value
-                    };
+                let value = if matches!(
+                    key,
+                    "split_screen_60fps"
+                        | "dualsense_hd"
+                        | "eight_players"
+                        | "frame_skipping"
+                        | "parallel_record"
+                        | "prefetch_thread"
+                        | "chunk_submit"
+                        | "occlusion_visible"
+                        | "occlusion_known"
+                ) && value != "1"
+                {
+                    "0"
+                } else if (key == "bloom" || key == "course_music") && value != "0" {
+                    "1"
+                } else {
+                    value
+                };
                 *slot = Value::String(value.into());
             }
         }
     }
-    values.insert(
-        "rumble_intensity".into(),
-        json!(rumble.or(legacy_vibration).unwrap_or(25).to_string()),
-    );
+    // A user-selected intensity (including mute) takes priority over both device defaults.
+    let automatic = !has_rumble && legacy_vibration.is_none();
+    schema["rumble_automatic"] = json!(automatic);
+    schema["dualsense_default"] = json!("50");
+    if let Some(percent) = rumble.or(legacy_vibration) {
+        values.insert("rumble_intensity".into(), json!(percent.to_string()));
+    } else if automatic && cfg!(windows) && values["dualsense_hd"] == "1" {
+        values.insert(
+            "rumble_intensity".into(),
+            schema["dualsense_default"].clone(),
+        );
+    }
     if !values["theme"].as_str().is_some_and(native_variant) {
         values.insert("theme".into(), json!("Native"));
     }
@@ -187,6 +211,34 @@ pub fn read(local: &Path, _build: MenuBuild) -> Result<Value> {
     schema["values"] = Value::Object(values);
     Ok(schema)
 }
+
+pub fn configure_eight_players(local: &Path, build: MenuBuild) -> Result<()> {
+    let settings = read(local, build)?;
+    if settings["values"]["eight_players"].as_str() == Some("1") {
+        std::env::set_var("MK8_EIGHT_PLAYERS", "1");
+    } else {
+        std::env::remove_var("MK8_EIGHT_PLAYERS");
+    }
+    // Eight-player performance work, forced on for any player count. Off leaves the runtime's own default
+    // (on with 5-8 players).
+    for (key, variable, on) in EXPERIMENTAL_ENV {
+        if settings["values"][key].as_str() == Some("1") {
+            std::env::set_var(variable, on);
+        } else {
+            std::env::remove_var(variable);
+        }
+    }
+    Ok(())
+}
+
+/// Experimental settings and the game environment variable each one forces on.
+pub const EXPERIMENTAL_ENV: [(&str, &str, &str); 5] = [
+    ("parallel_record", "MK8_PARALLEL_RECORD", "1"),
+    ("prefetch_thread", "MK8_PREFETCH_THREAD", "1"),
+    ("chunk_submit", "MK8_SUBMIT_DRAWS", "300"),
+    ("occlusion_visible", "MK8_OCCL_VISIBLE", "1"),
+    ("occlusion_known", "MK8_OCCL_KNOWN", "1"),
+];
 
 pub fn write(local: &Path, patch: &Value, build: MenuBuild) -> Result<()> {
     let patch = patch.as_object().ok_or("Configurações inválidas.")?;
@@ -349,6 +401,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Tests that set or read the game's environment variables run one at a time: the test
+    /// harness runs tests on parallel threads, and they share one process environment.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn write(local: &Path, patch: &Value) -> Result<()> {
         super::write(local, patch, MenuBuild::NativePalettes)
     }
@@ -476,7 +538,65 @@ mod tests {
     }
 
     #[test]
+    fn eight_players_round_trips_and_controls_the_game_environment() {
+        let _env = env_lock();
+        let local = std::env::temp_dir().join(format!("mk8-eight-players-{}", std::process::id()));
+        let original_env = std::env::var_os("MK8_EIGHT_PLAYERS");
+        std::env::remove_var("MK8_EIGHT_PLAYERS");
+        assert_eq!(read(&local).unwrap()["values"]["eight_players"], "0");
+        std::env::set_var("MK8_EIGHT_PLAYERS", "1");
+        assert_eq!(read(&local).unwrap()["values"]["eight_players"], "1");
+        write(&local, &json!({"eight_players":"0"})).unwrap();
+        configure_eight_players(&local, MenuBuild::NativePalettes).unwrap();
+        assert_eq!(std::env::var_os("MK8_EIGHT_PLAYERS"), None);
+        write(&local, &json!({"eight_players":"1"})).unwrap();
+        assert_eq!(read(&local).unwrap()["values"]["eight_players"], "1");
+        configure_eight_players(&local, MenuBuild::NativePalettes).unwrap();
+        assert_eq!(std::env::var("MK8_EIGHT_PLAYERS").as_deref(), Ok("1"));
+        assert!(write(&local, &json!({"eight_players":"2"})).is_err());
+        let ini = local.join("user-no-mii/mk8d.ini");
+        fs::write(&ini, "eight_players = invalid\n").unwrap();
+        assert_eq!(read(&local).unwrap()["values"]["eight_players"], "0");
+        configure_eight_players(&local, MenuBuild::NativePalettes).unwrap();
+        assert_eq!(std::env::var_os("MK8_EIGHT_PLAYERS"), None);
+        match original_env {
+            Some(value) => std::env::set_var("MK8_EIGHT_PLAYERS", value),
+            None => std::env::remove_var("MK8_EIGHT_PLAYERS"),
+        }
+        fs::remove_dir_all(local).unwrap();
+    }
+
+    #[test]
+    fn experimental_performance_settings_force_their_environment() {
+        let _env = env_lock();
+        let local = std::env::temp_dir().join(format!("mk8-experimental-{}", std::process::id()));
+        let originals: Vec<_> = EXPERIMENTAL_ENV
+            .iter()
+            .map(|(_, var, _)| std::env::var_os(var))
+            .collect();
+        for (key, variable, on) in EXPERIMENTAL_ENV {
+            assert_eq!(read(&local).unwrap()["values"][key], "0");
+            write(&local, &json!({key: "1"})).unwrap();
+            assert_eq!(read(&local).unwrap()["values"][key], "1");
+            configure_eight_players(&local, MenuBuild::NativePalettes).unwrap();
+            assert_eq!(std::env::var(variable).as_deref(), Ok(on));
+            write(&local, &json!({key: "0"})).unwrap();
+            configure_eight_players(&local, MenuBuild::NativePalettes).unwrap();
+            assert_eq!(std::env::var_os(variable), None);
+            assert!(write(&local, &json!({key: "2"})).is_err());
+        }
+        for ((_, variable, _), value) in EXPERIMENTAL_ENV.iter().zip(originals) {
+            match value {
+                Some(value) => std::env::set_var(variable, value),
+                None => std::env::remove_var(variable),
+            }
+        }
+        fs::remove_dir_all(local).unwrap();
+    }
+
+    #[test]
     fn split_screen_rate_uses_an_explicit_ini_value_before_the_environment_default() {
+        let _env = env_lock();
         let local = std::env::temp_dir().join(format!("mk8-split-rate-{}", std::process::id()));
         let ini = local.join("user-no-mii/mk8d.ini");
         let env_default = if std::env::var("MK8_SPLITSCREEN_60FPS").as_deref() == Ok("1") {
@@ -500,6 +620,34 @@ mod tests {
             assert!(fs::read_to_string(&ini)
                 .unwrap()
                 .contains("other_setting = keep"));
+        }
+        fs::remove_dir_all(local).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn usb_default_follows_mode_until_the_slider_is_set() {
+        let local = std::env::temp_dir().join(format!("mk8-usb-default-{}", std::process::id()));
+        let ini = path(&local).unwrap();
+        fs::create_dir_all(ini.parent().unwrap()).unwrap();
+        fs::write(&ini, "dualsense_hd = 1x\n").unwrap();
+        assert_eq!(read(&local).unwrap()["values"]["dualsense_hd"], "0");
+        for (mode, expected) in [("1", "50"), ("0", "25"), ("1", "50")] {
+            write(&local, &json!({"dualsense_hd":mode})).unwrap();
+            let schema = read(&local).unwrap();
+            assert_eq!(schema["rumble_automatic"], true);
+            assert_eq!(schema["values"]["rumble_intensity"], expected);
+        }
+        for saved in ["25", "0", "37", "100"] {
+            write(
+                &local,
+                &json!({"dualsense_hd":"0","rumble_intensity":saved}),
+            )
+            .unwrap();
+            write(&local, &json!({"dualsense_hd":"1"})).unwrap();
+            let schema = read(&local).unwrap();
+            assert_eq!(schema["rumble_automatic"], false);
+            assert_eq!(schema["values"]["rumble_intensity"], saved);
         }
         fs::remove_dir_all(local).unwrap();
     }

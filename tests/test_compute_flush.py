@@ -109,29 +109,33 @@ static int flushes;
 static void mk8_cw_clear(void);
 static void renderer_flush(void) { flushes++; mk8_cw_clear(); }
 static bool mk8_cwg_unsafe;  /* (compute_gpu.py: off here, as with the heap imported) */
+static uint64_t submit_seq;  /* (par_exec_run.py tags compute writes with the next submission) */
+#define MK8FL_NOTE() do {} while (0)  /* (flush_causes.py diagnostics: off here) */
 static bool mk8_cwg_settled(uint64_t a, uint64_t n, bool gpu) { (void)a; (void)n; (void)gpu; return false; }
 '''
             checks = r'''
+// toolchain/translator_memo.py: the executor counts its buffer binds (apply_state, st_defaults); these direct writes too
+static void bound(void) { for (int k = 0; k < 7; k++) mk8_cw_bind_rev[k]++; }
 int main(void) {
     g_vk.props.limits.minUniformBufferOffsetAlignment = 256;
     g_vk.props.limits.maxUniformBufferRange = 65536;
     mk8_cw_mark(HEAP_BASE + 0x200000, 0x1000);  /* a dispatch's storage buffer */
     CmdRec r = {{0}};
-    st.ubuf[0][3] = (Range){HEAP_BASE + 0x800000, 0x100};  /* elsewhere: no wait */
+    st.ubuf[0][3] = (Range){HEAP_BASE + 0x800000, 0x100}; bound();  /* elsewhere: no wait */
     mk8_cw_before_draw(&r, false);
     if (flushes || !mk8_cw_any) return 1;
-    st.ubuf[1][2] = (Range){HEAP_BASE + 0x200800, 0x100};  /* aligned, inside it: read in place, no wait */
+    st.ubuf[1][2] = (Range){HEAP_BASE + 0x200800, 0x100}; bound();  /* aligned, inside it: read in place, no wait */
     mk8_cw_before_draw(&r, false);
     VkDescriptorBufferInfo d;
     if (flushes || !mk8_cw_any || !mk8_ubo_direct(HEAP_BASE + 0x200800, 0x100, &d) || d.buffer != gmem_buf || d.offset != 0x200800 ||
         d.range != 0x100) return 8;
     if (mk8_ubo_direct(HEAP_BASE + 0x800000, 0x100, &d)) return 9;  /* not written by a dispatch: copied as before */
-    st.ubuf[1][2] = (Range){HEAP_BASE + 0x200810, 0x100};  /* inside it but not aligned for a descriptor: wait */
+    st.ubuf[1][2] = (Range){HEAP_BASE + 0x200810, 0x100}; bound();  /* inside it but not aligned for a descriptor: wait */
     mk8_cw_before_draw(&r, false);
     if (flushes != 1 || mk8_cw_any) return 2;
     mk8_cw_before_draw(&r, false);  /* finished: nothing pending, no second wait */
     if (flushes != 1) return 3;
-    memset(&st, 0, sizeof st);
+    memset(&st, 0, sizeof st); bound();
     mk8_cw_mark(HEAP_BASE + 0x300000, 0x40);
     r.x[2] = 3; r.x[3] = HEAP_BASE + 0x300010;  /* indices written by the dispatch */
     mk8_cw_before_draw(&r, false);
@@ -141,16 +145,25 @@ int main(void) {
     mk8_cw_mark(HEAP_BASE + 0x400000, 0x40);
     st.ubuf[5][0] = (Range){HEAP_BASE + 0x400020, 0x10};  /* a dispatch reading the previous one's results */
     if (!mk8_cw_stage_pending(5) || mk8_cw_stage_pending(0)) return 6;
-    memset(&st, 0, sizeof st); mk8_cw_clear();
+    memset(&st, 0, sizeof st); mk8_cw_clear(); bound();
     mk8_cw_mark(HEAP_BASE + 0x500000, 0x1000);  /* vertices written by a dispatch, bound in place: no wait */
-    st.vbuf[0] = (Range){HEAP_BASE + 0x500000, 0x800};
+    st.vbuf[0] = (Range){HEAP_BASE + 0x500000, 0x800}; bound();
     int before = flushes;
     mk8_cw_before_draw(&r, false);
     if (flushes != before || mk8_cw_why[1]) return 10;
-    st.vbuf[0].size = 0;  /* unsized: copied on the CPU, so it waits */
+    st.vbuf[0].size = 0; bound();  /* unsized: copied on the CPU, so it waits */
     mk8_cw_before_draw(&r, false);
     if (flushes != before + 1 || mk8_cw_why[1] != 1) return 11;
     if (mk8_cw_pending(0x1000, 0x10) || mk8_cw_pending(HEAP_BASE + HEAP_MAX, 0x10)) return 7;  /* outside the heap */
+    memset(&st, 0, sizeof st); mk8_cw_clear(); bound();
+    st.ubuf[0][3] = (Range){HEAP_BASE + 0x900010, 0x100}; bound();  /* not aligned for a descriptor: copied on the CPU */
+    mk8_cw_mark(HEAP_BASE + 0x600000, 0x40);
+    before = flushes;
+    mk8_cw_before_draw(&r, false);
+    if (flushes != before) return 12;  /* elsewhere: no wait (and remembered for these bindings) */
+    mk8_cw_mark(HEAP_BASE + 0x900000, 0x40);  /* same bindings, a newer dispatch writes the range */
+    mk8_cw_before_draw(&r, false);
+    if (flushes != before + 1) return 13;
     return 0;
 }
 '''
@@ -188,6 +201,8 @@ static void mk8_cw_flush(const char *why) { (void)why; flushes++; mk8_cw_clear()
 static uint64_t plat_now_ns(void) { return 1000; }
 static uint64_t ns_to_gpu_ticks(uint64_t ns) { return ns; }
 static bool mk8_cwg_unsafe;  /* (compute_gpu.py) */
+static uint64_t submit_seq;  /* (par_exec_run.py tags compute writes with the next submission) */
+#define MK8FL_NOTE() do {} while (0)  /* (flush_causes.py diagnostics: off here) */
 ''' + track + r'''
 static void run(CmdRec *r) {
     switch (r->op) {

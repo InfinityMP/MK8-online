@@ -14,7 +14,7 @@ def prepare(runtime):
     read_symbol = '_ZN2nn3hid22GetSixAxisSensorStates'
     service = 'SERVICE("hid", hid) {'
     old = '    case 101: OUT(uint32_t, 0) = 0x1F;'
-    if (read_symbol in inputs or inputs.count('#define EXTRA_PADS 3') != 1
+    if (read_symbol in inputs or inputs.count('#define EXTRA_PADS ') != 1
             or hid.count(service) != 1 or hid.count(old) != 1
             or 'case 66:' in hid or 'case 67:' in hid):
         raise ValueError('FullKey six-axis input boundary changed upstream')

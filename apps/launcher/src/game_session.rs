@@ -153,6 +153,8 @@ pub fn run() -> Result<i32> {
     let wrench_layout =
         crate::game_settings::configure_menu(&request.local, (&request.install).into())
             .map_err(|e| format!("configure settings menu: {e}"))?;
+    crate::game_settings::configure_eight_players(&request.local, (&request.install).into())
+        .map_err(|e| format!("configure eight-player mode: {e}"))?;
     #[cfg(target_os = "linux")]
     crate::fsr::configure(&request.local).map_err(|e| format!("configure FSR: {e}"))?;
     #[cfg(target_os = "linux")]
@@ -242,6 +244,8 @@ pub fn run() -> Result<i32> {
         }
         std::env::set_var("RECOMP_MOD_DIR", empty);
     }
+    #[cfg(windows)]
+    let _renhdrum = crate::renhdrum::configure(&request.local, &request.install);
     if let Some(seat) = &seat {
         for key in [
             "RECOMP_NET_HOSTS",
@@ -252,6 +256,19 @@ pub fn run() -> Result<i32> {
         }
         for (key, value) in seat.environment() {
             std::env::set_var(key, value);
+        }
+        // Steam rooms leave Steam's test application (480) in this environment, and Steam's shader recorder then
+        // treats the game as that one. Infinity uses nothing of Steam.
+        #[cfg(windows)]
+        {
+            for key in [
+                "SteamAppId",
+                "SteamGameId",
+                "ENABLE_VK_LAYER_VALVE_steam_fossilize_1",
+            ] {
+                std::env::remove_var(key);
+            }
+            std::env::set_var("DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1");
         }
     }
     let mut game = if request.nextendo {
@@ -284,6 +301,7 @@ pub fn run() -> Result<i32> {
     .map_err(|e| format!("start game: {e}"))?;
     // Once the game exists, a closed UI pipe must not kill it or release its locks.
     let _ = supervisor::game_ready(game.id());
+    crate::discord::start(game.id(), &request.local);
     let exit = game.wait().map_err(|e| e.to_string())?;
     Ok(exit.code().unwrap_or(1))
 }

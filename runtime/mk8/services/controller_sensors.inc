@@ -6,7 +6,7 @@ typedef struct {
 
 typedef struct {
     SDL_JoystickID id;
-    bool enabled, device_clock;
+    bool enabled, device_clock, dsu_active;
     uint64_t assigned_at, last_received, stamp[2];
     float pending[2][3];
     bool fresh[2];
@@ -21,6 +21,7 @@ static SDL_SpinLock mk8_sensor_lock;
 static bool mk8_sensor_focused = true;
 
 static void mk8_reset_sensor_pair(Mk8SensorPad *slot) {
+    slot->dsu_active = false;
     slot->last_received = 0;
 #ifdef _WIN32
     slot->steam_source = 0;
@@ -91,6 +92,39 @@ static void mk8_sensor_event(const SDL_GamepadSensorEvent *e) {
     }
 }
 
+// External motion follows the assigned pad. Native sensors and Steam take priority.
+uint64_t mk8_dsu_generation(unsigned player) {
+    if (player >= SDL_arraysize(mk8_sensors)) return 0;
+    Mk8SensorPad *slot = &mk8_sensors[player];
+#ifdef _WIN32
+    if (slot->steam_source) return 0;
+#endif
+    return slot->id && !slot->enabled ? slot->pair.generation : 0;
+}
+
+void mk8_dsu_lost(unsigned player) {
+    if (player < SDL_arraysize(mk8_sensors) && mk8_sensors[player].dsu_active)
+        mk8_reset_sensor_pair(&mk8_sensors[player]);
+}
+
+static void publish_external(Mk8SensorPad *slot, uint64_t now, uint64_t stamp,
+                             const float accel[3], const float gyro[3]) {
+    slot->last_received = now;
+    SDL_LockSpinlock(&mk8_sensor_lock);
+    slot->pair.stamp = stamp;
+    slot->pair.received = now;
+    memcpy(slot->pair.accel, accel, sizeof slot->pair.accel);
+    memcpy(slot->pair.gyro, gyro, sizeof slot->pair.gyro);
+    SDL_UnlockSpinlock(&mk8_sensor_lock);
+}
+
+void mk8_dsu_sample(unsigned player, uint64_t stamp, const float accel[3], const float gyro[3]) {
+    if (!mk8_dsu_generation(player)) return;
+    Mk8SensorPad *slot = &mk8_sensors[player];
+    slot->dsu_active = true;
+    publish_external(slot, SDL_GetTicksNS(), stamp, accel, gyro);
+}
+
 #ifdef _WIN32
 void mk8_motion_steam_sample(SDL_JoystickID id, Uint64 source, const float accel[3], const float gyro[3]) {
     for (unsigned axis = 0; axis < 3; ++axis)
@@ -104,12 +138,7 @@ void mk8_motion_steam_sample(SDL_JoystickID id, Uint64 source, const float accel
             slot->steam_source = source;
             SDL_Log("[input] Steam motion available for player %u", i + 1);
         }
-        slot->last_received = now;
-        SDL_LockSpinlock(&mk8_sensor_lock);
-        slot->pair.stamp = slot->pair.received = now;
-        memcpy(slot->pair.accel, accel, sizeof slot->pair.accel);
-        memcpy(slot->pair.gyro, gyro, sizeof slot->pair.gyro);
-        SDL_UnlockSpinlock(&mk8_sensor_lock);
+        publish_external(slot, now, now, accel, gyro);
         return;
     }
 }

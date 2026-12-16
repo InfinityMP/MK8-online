@@ -52,8 +52,24 @@ pub fn server_ok(url: &str) -> bool {
                 .is_some_and(|port| port.parse::<u16>().is_ok()))
 }
 
-/// The game server's IPv4 address and the name its certificate is for.
-fn resolve(endpoint: &str) -> Option<(String, String)> {
+/// Whether the game may be sent to `ip` by a server on the internet: not this computer, nor the player's own network.
+/// A listed server says where its game server is, and community servers are anyone's.
+fn public(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    let shared = a == 100 && (64..128).contains(&b); // 100.64.0.0/10, carrier-grade NAT
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || shared
+        || a == 0)
+}
+
+/// The game server's IPv4 address and the name its certificate is for. `local`: the seat server is on this computer
+/// (tests), and so may its game server be.
+fn resolve(endpoint: &str, local: bool) -> Option<(String, String)> {
     let (name, port) = endpoint.rsplit_once(':')?;
     // Its NAT check is on the three ports after it.
     let port = port
@@ -67,33 +83,40 @@ fn resolve(endpoint: &str) -> Option<(String, String)> {
             .ok()?
             .find(SocketAddr::is_ipv4)?,
     };
-    Some((address.to_string(), name.to_owned()))
+    let SocketAddr::V4(v4) = address else {
+        return None;
+    };
+    (local || public(*v4.ip())).then(|| (address.to_string(), name.to_owned()))
 }
 
 impl Seat {
-    /// A seat or a place in line for `account`; else the code of the refusal.
+    /// A seat or a place in line for `account`; else the code of the refusal. Signs in for the moment it takes.
     pub fn join(accounts: &str, account: &Account, server: &str) -> Result<Self, String> {
-        let post = |path: &str, bearer: Option<&str>, body: Value| {
-            let url = format!("{accounts}/identity/v1/{path}");
-            let answer = request("POST", &url, bearer, Some(&body));
-            if answer.ok() && !answer.text("token").is_empty() {
-                Ok(answer.text("token").to_owned())
-            } else {
-                Err(answer.code().to_owned())
-            }
-        };
-        let signed_in = post(
+        let signed_in = identity_post(
+            accounts,
             "presence",
             None,
             json!({"name": account.name, "pin": account.secret}),
         )?;
-        let token = post("tokens", Some(&signed_in), json!({"aud": server}));
+        let token = identity_post(accounts, "tokens", Some(&signed_in), json!({"aud": server}));
         let presence = format!("{accounts}/identity/v1/presence");
         request("DELETE", &presence, Some(&signed_in), None);
-        let token = token?;
+        Self::take(server, &token?)
+    }
 
+    /// The same with a sign-in that is held already, which stays: while the game runs its friends keep one, and the
+    /// Identity Provider refuses a second (`NAME_TAKEN`).
+    pub fn join_signed_in(accounts: &str, signed_in: &str, server: &str) -> Result<Self, String> {
+        let token = identity_post(accounts, "tokens", Some(signed_in), json!({"aud": server}))?;
+        Self::take(server, &token)
+    }
+
+    /// A seat or a place in line on `server` with its `token` from the Identity Provider.
+    fn take(server: &str, token: &str) -> Result<Self, String> {
         let status = request("GET", &format!("{server}/seat/v1/status"), None, None);
-        let (address, name) = resolve(status.text("lobbyEndpoint")).ok_or("SERVER_OFFLINE")?;
+        let local = server.starts_with("http://127.0.0.1:");
+        let (address, name) =
+            resolve(status.text("lobbyEndpoint"), local).ok_or("SERVER_OFFLINE")?;
         let answer = request(
             "POST",
             &format!("{server}/seat/v1/sessions"),
@@ -159,6 +182,21 @@ impl Seat {
     }
 }
 
+fn identity_post(
+    accounts: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: Value,
+) -> Result<String, String> {
+    let url = format!("{accounts}/identity/v1/{path}");
+    let answer = request("POST", &url, bearer, Some(&body));
+    if answer.ok() && !answer.text("token").is_empty() {
+        Ok(answer.text("token").to_owned())
+    } else {
+        Err(answer.code().to_owned())
+    }
+}
+
 fn server_code(answer: &super::Answer) -> String {
     match answer.code() {
         "OFFLINE" | "BAD_ANSWER" => "SERVER_OFFLINE",
@@ -172,8 +210,8 @@ pub fn lost(code: &str) -> bool {
     matches!(code, "SESSION_NOT_FOUND" | "UNAUTHORIZED")
 }
 
-/// What the game reads: the ticket, again at every sign-in, the certificates and the player's friends. And what it
-/// shows those friends.
+/// What the game reads: the ticket, again at every sign-in, the certificates, the player's friends and the server's
+/// rooms. And what it writes: what it shows those friends, and the course it races on.
 struct Files {
     folder: PathBuf,
 }
@@ -195,6 +233,14 @@ impl Files {
         self.folder.join("shown")
     }
 
+    fn status(&self) -> PathBuf {
+        self.folder.join("status")
+    }
+
+    fn race(&self) -> PathBuf {
+        self.folder.join("race")
+    }
+
     fn write(path: &Path, text: &str) -> std::io::Result<()> {
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -210,6 +256,9 @@ impl Files {
             self.friends(),
             self.friends().with_extension("new"),
             self.shown(),
+            self.status(),
+            self.status().with_extension("new"),
+            self.race(),
         ] {
             let _ = fs::remove_file(file);
         }
@@ -258,19 +307,26 @@ impl Keeper {
             ("RECOMP_NET_ID_TOKEN_FILE", files.ticket().into()),
             ("RECOMP_INFINITY_FRIENDS", files.friends().into()),
             ("RECOMP_INFINITY_SHOWN", files.shown().into()),
+            ("RECOMP_INFINITY_STATUS", files.status().into()),
+            ("RECOMP_INFINITY_RACE", files.race().into()),
         ];
         let current = Arc::new(Mutex::new(seat.clone()));
+        let presence = Arc::new(Mutex::new(None));
         let watch = Watch {
             accounts: accounts.to_owned(),
             account,
             seat: current.clone(),
+            presence: presence.clone(),
             friends: files.friends(),
             shown: files.shown(),
+            status: files.status(),
+            race: files.race(),
         };
         let (stop_friends, friends_stopped) = channel();
         let friends = std::thread::spawn(move || watch.run(&friends_stopped));
         let (stop, stopped) = channel();
         let ticket = files.ticket();
+        let accounts = accounts.to_owned();
         let thread = std::thread::spawn(move || {
             let mut seat = seat;
             let mut wait = seat.wait();
@@ -281,7 +337,17 @@ impl Keeper {
                     Ok(()) => wait = seat.wait(),
                     Err(code) if lost(&code) => {
                         // Refused: the server has already ended this game. It may take the player again later.
-                        let Ok(new) = again(&seat.server) else {
+                        let held = presence
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .clone();
+                        let new = match held {
+                            Some(signed_in) => {
+                                Seat::join_signed_in(&accounts, &signed_in, &seat.server)
+                            }
+                            None => again(&seat.server),
+                        };
+                        let Ok(new) = new else {
                             continue;
                         };
                         seat = new;
@@ -340,10 +406,26 @@ mod tests {
             assert!(!server_ok(bad), "{bad}");
         }
         assert_eq!(
-            resolve("127.0.0.1:44300"),
+            resolve("127.0.0.1:44300", true),
             Some(("127.0.0.1:44300".into(), "127.0.0.1".into()))
         );
-        assert!(resolve("127.0.0.1:65533").is_none() && resolve("127.0.0.1").is_none());
+        assert!(resolve("127.0.0.1:65533", true).is_none() && resolve("127.0.0.1", true).is_none());
+        // A server on the internet can't send the game into the player's own network.
+        for private in [
+            "127.0.0.1:44300",
+            "10.0.0.2:44300",
+            "192.168.1.20:44300",
+            "172.16.0.1:44300",
+            "169.254.1.1:44300",
+            "100.64.0.1:44300",
+            "0.0.0.0:44300",
+        ] {
+            assert!(resolve(private, false).is_none(), "{private}");
+        }
+        assert_eq!(
+            resolve("203.0.113.5:44300", false),
+            Some(("203.0.113.5:44300".into(), "203.0.113.5".into()))
+        );
     }
 
     #[test]

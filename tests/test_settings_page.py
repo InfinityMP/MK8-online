@@ -1,5 +1,6 @@
 """Execute the native selector controller with a synthetic guest renderer/input."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -46,7 +47,8 @@ uint64_t plat_now_ns(void);
                                      str(ROOT/'runtime/mk8/support/settings_button.c'), '-o', str(exe)],
                                     env=compiler_env(), capture_output=True, text=True)
             self.assertEqual(result.returncode,0,result.stderr[-3000:])
-            subprocess.run([str(exe)],check=True,timeout=10)
+            subprocess.run([str(exe)],check=True,timeout=10,
+                           env=dict(os.environ,MK8_NEXTENDO_TEST='1',RECOMP_INFINITY_RACE=str(root/'race')))
 
 
 if __name__ == '__main__':

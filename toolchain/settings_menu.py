@@ -212,6 +212,18 @@ def prepare(runtime):
         fields = replace(fields, 'extern Settings g_settings;', '''extern Settings g_settings;
 
 enum { MK8_STICK_DEADZONE_MAX = 50, MK8_STICK_DEADZONE_DEFAULT = 10 };
+// Keep the SDL/Nintendo gain at 25% until the user actually changes the shared slider.
+static inline int mk8_rumble_slider_default(void) {
+#ifdef _WIN32
+    if (g_settings.dualsense_verified && __atomic_load_n(&g_settings.dualsense_hd, __ATOMIC_RELAXED))
+        return MK8_DUALSENSE_DEFAULT;
+#endif
+    return MK8_RUMBLE_DEFAULT;
+}
+static inline int mk8_rumble_slider_percent(void) {
+    return __atomic_load_n(&g_settings.rumble_automatic, __ATOMIC_RELAXED) ? mk8_rumble_slider_default() :
+           __atomic_load_n(&g_settings.rumble_intensity, __ATOMIC_RELAXED);
+}
 static inline int mk8_stick_deadzone_percent(void) {
     return __atomic_load_n(&g_settings.stick_deadzone, __ATOMIC_RELAXED);
 }
@@ -298,6 +310,11 @@ void mk8_set_split_screen_60fps(bool enabled) {
 }
 void settings_load(void) {''')
         original = replace(original, '    loaded = true;', '''    loaded = true;
+#ifdef _WIN32
+    // An in-place game reboot never goes through the supervisor again.
+    const char *dll = getenv("MK8_RENHDRUM_DLL");
+    g_settings.dualsense_verified = dll && *dll && !getenv("MK8_RENHDRUM_FAILED");
+#endif
     const char *legacy_split = getenv("MK8_SPLITSCREEN_60FPS");
     mk8_set_split_screen_60fps(legacy_split && !strcmp(legacy_split, "1"));''')
         original = replace(original, '        else if (!strcmp(key, "volume"))', '''        else if (!strcmp(key, "split_screen_60fps"))
@@ -314,10 +331,13 @@ void settings_load(void) {''')
     bool auto_hide_cursor;
     bool home_opens_menu;  // off: Home/Guide is left to the system (Steam), Select+Start still opens the menu
     int rumble_intensity;
+    bool dualsense_hd;
+    bool dualsense_verified;  // Launcher state for this process only. Never persisted.
+    bool rumble_automatic;
 } Settings;
 bool mk8_bloom_enabled(void);
 void mk8_set_bloom(bool enabled);
-enum { MK8_RUMBLE_MAX = 100, MK8_RUMBLE_STEP = 5, MK8_RUMBLE_DEFAULT = 25 };
+enum { MK8_RUMBLE_MAX = 100, MK8_RUMBLE_STEP = 5, MK8_RUMBLE_DEFAULT = 25, MK8_DUALSENSE_DEFAULT = 50 };
 void mk8_rumble_set_intensity(int percent);''')
         header.write_text(fields, encoding='utf-8')
         original = replace(original, 'void settings_load(void) {', '''bool mk8_bloom_enabled(void) {
@@ -327,7 +347,7 @@ void mk8_set_bloom(bool enabled) {
     __atomic_store_n(&g_settings.bloom, enabled, __ATOMIC_RELAXED);
 }
 void settings_load(void) {''')
-        original = replace(original, '    .volume = MK8_VOLUME_DEFAULT / 100.0f,', '    .bloom = true,\n    .auto_hide_cursor = true,\n    .home_opens_menu = true,\n    .rumble_intensity = MK8_RUMBLE_DEFAULT,\n    .volume = MK8_VOLUME_DEFAULT / 100.0f,')
+        original = replace(original, '    .volume = MK8_VOLUME_DEFAULT / 100.0f,', '    .bloom = true,\n    .auto_hide_cursor = true,\n    .home_opens_menu = true,\n    .rumble_intensity = MK8_RUMBLE_DEFAULT,\n    .rumble_automatic = true,\n    .volume = MK8_VOLUME_DEFAULT / 100.0f,')
         original = replace(original, '        else if (!strcmp(key, "volume"))', '''        else if (!strcmp(key, "bloom"))
             mk8_set_bloom(*val != '0' || val[1 + strspn(val + 1, " \t")]);
         else if (!strcmp(key, "auto_hide_cursor"))
@@ -337,22 +357,30 @@ void settings_load(void) {''')
         else if (!strcmp(key, "volume"))''')
         original = replace(original, '    fprintf(f, "volume =', '    fprintf(f, "bloom = %d\\n", mk8_bloom_enabled());\n    fprintf(f, "auto_hide_cursor = %d\\n", __atomic_load_n(&g_settings.auto_hide_cursor, __ATOMIC_RELAXED));\n    fprintf(f, "home_opens_menu = %d\\n", __atomic_load_n(&g_settings.home_opens_menu, __ATOMIC_RELAXED));\n    fprintf(f, "volume =')
         original = replace(original, '    bool tip_key = false, aspect_key = false;',
-                           '    bool tip_key = false, aspect_key = false;\n    int legacy_rumble = MK8_RUMBLE_DEFAULT;\n    int rumble = -1;')
+                           '    bool tip_key = false, aspect_key = false;\n    int legacy_rumble = -1;\n    bool has_rumble = false;\n    int rumble = -1;')
         original = replace(original, '        else if (!strcmp(key, "volume"))', '''        else if (!strcmp(key, "controller_vibration"))
             legacy_rumble = (*val != '0' || val[1 + strspn(val + 1, " \\t\\r")]) ? MK8_RUMBLE_MAX : 0;
+        else if (!strcmp(key, "dualsense_hd"))
+            __atomic_store_n(&g_settings.dualsense_hd, *val == '1' && !val[1 + strspn(val + 1, " \\t\\r")], __ATOMIC_RELAXED);
         else if (!strcmp(key, "rumble_intensity")) {
+            has_rumble = true;
             char *end;
             long percent = strtol(val, &end, 10);
             rumble = *val >= '0' && *val <= '9' && percent >= 0 && percent <= MK8_RUMBLE_MAX &&
                      !end[strspn(end, " \\t\\r")] ? (int)percent : -1;
         }
         else if (!strcmp(key, "volume"))''')
-        original = replace(original, '    if (!tip_key) g_settings.menu_tip_seen', '''    if (rumble < 0) rumble = legacy_rumble;
+        original = replace(original, '    if (!tip_key) g_settings.menu_tip_seen', '''    __atomic_store_n(&g_settings.rumble_automatic, !has_rumble && legacy_rumble < 0, __ATOMIC_RELAXED);
+    if (rumble < 0) rumble = legacy_rumble < 0 ? MK8_RUMBLE_DEFAULT : legacy_rumble;
     __atomic_store_n(&g_settings.rumble_intensity, rumble, __ATOMIC_RELAXED);
     if (!tip_key) g_settings.menu_tip_seen''')
         original = replace(original, '    fprintf(f, "volume =',
-                           '''    fprintf(f, "rumble_intensity = %d\\n", g_settings.rumble_intensity);
-    fprintf(f, "controller_vibration = %d\\n", g_settings.rumble_intensity != 0);
+                           '''    // An unrelated settings save must not turn a device default into an explicit override.
+    if (!__atomic_load_n(&g_settings.rumble_automatic, __ATOMIC_RELAXED)) {
+        fprintf(f, "rumble_intensity = %d\\n", g_settings.rumble_intensity);
+        fprintf(f, "controller_vibration = %d\\n", g_settings.rumble_intensity != 0);
+    }
+    fprintf(f, "dualsense_hd = %d\\n", __atomic_load_n(&g_settings.dualsense_hd, __ATOMIC_RELAXED));
     fprintf(f, "volume =''')
         original = replace(original, 'fopen(SETTINGS_FILE, "r")', 'fopen(SETTINGS_FILE, "rt")')
         original = '#include <SDL3/SDL_filesystem.h>\n#include <pthread.h>\n' + original
