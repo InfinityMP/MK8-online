@@ -3,7 +3,7 @@ resolver = "2"
 members = ["apps/launcher", "crates/manifest", "crates/installer", "crates/build-manager", "crates/session", "crates/transport"]
 
 [workspace.package]
-version = "0.8.0-infinity.1"
+version = "0.8.0-infinity.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
