@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 // The player's Infinity friends, in the console's friends service. Included by services/friend.c after Mk8Social and
 // mk8_friend_request; the launcher (apps/launcher/src/infinity/friends.rs) keeps both files for one run:
 //   RECOMP_INFINITY_FRIENDS  it writes, the game reads. A line for each friend:

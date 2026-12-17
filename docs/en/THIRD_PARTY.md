@@ -18,6 +18,12 @@ The launcher sidebar uses the GitHub and Discord marks from Bootstrap Icons 1.11
 
 The launcher uses the supplied Steam and Nextendo service marks to identify the two Online selectors.
 
+## Infinity online play
+
+Infinity online play was written by anarqz for [InfinityMP](https://github.com/InfinityMP): the launcher's account, seats, friends and rooms (`apps/launcher/src/infinity/`), the runtime's Infinity network backend and menu (`runtime/mk8/net/infinity.h`, `runtime/mk8/net/infinity_friends.h`, `runtime/mk8/support/infinity_race.h`, `runtime/mk8/ui/menu_infinity.h`) and its build step (`toolchain/infinity.py`). It is released here under the project's GPL-3.0-or-later. Its game server is [DeluxeKartMP](https://github.com/InfinityMP/DeluxeKartMP), built on [NobodyPlaysLonelyNow](https://github.com/InfinityMP/NobodyPlaysLonelyNow).
+
+Each of those files carries its copyright notice: keep it when the code is reused or adapted, as GPL-3.0 requires. Please also credit InfinityMP here when another online service is built on this backend.
+
 ## Mii creator
 
 Arian Kordi’s FFL.js draws the Mii head with the local AFL parts library. The body preview reads the model from the player’s prepared game. The parts download uses the Internet Archive copy of the Miitomo CDN described below. The launcher still serves the FFL.js AGPL-3.0 license at `/vendor/ffl/LICENSE`.

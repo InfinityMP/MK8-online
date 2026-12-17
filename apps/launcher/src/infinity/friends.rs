@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 //! The player's Infinity friends inside the game, while it runs. The Identity Provider says who they are and who is
 //! playing; the game server passes on what each friend's game shows of where they are (the room to join). The game
 //! reads one file and writes another (runtime/mk8/net/infinity_friends.h).

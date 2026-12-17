@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 // What the in-game menu shows of an Infinity server. Included by hub.h.
 //   RECOMP_INFINITY_STATUS  the launcher (apps/launcher/src/infinity/rooms.rs) writes, the game reads: lines of words
 //                           with a tab between them, and "-" for none

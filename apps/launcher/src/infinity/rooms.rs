@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 //! Where the player races, for the game server, and the server's rooms, for the game's own menu. The game writes the
 //! course it races on (runtime/mk8/support/infinity_race.h) and reads the rooms (runtime/mk8/ui/menu_infinity.h).
 use super::{request, seat::Seat};

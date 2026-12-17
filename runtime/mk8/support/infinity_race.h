@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 // The course the player races on, for an Infinity server's list of rooms. Included by settings_page.c: `racing` is what
 // race_scene_players found on this UI tick, which also checked every pointer on the way to the race's rules.
 //   RECOMP_INFINITY_RACE  the game writes, the launcher (apps/launcher/src/infinity/rooms.rs) reads: a course id, or 0

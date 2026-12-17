@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 //! The account file every Infinity game of this user shares (the format is NPLN mod-core's `online/store.h`): one
 //! sign-in holds in all of them. Lines `key=value`, the first `v=1`. Protected for the current user on Windows, a
 //! private file elsewhere. A line this version does not know is written back as it was.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 //! Infinity: one account for every game of the network, made or signed in with Discord. The Identity Provider joins
 //! the player to the Discord server, asks them to accept its rules and checks how old their Discord account is; the
 //! launcher only starts the sign-in and keeps the account it gives. Game servers ask the Identity Provider again
@@ -20,10 +22,19 @@ use std::{
 };
 use store::{Account, Store};
 
-const ACCOUNTS: &str = "https://id.anarqz.dev";
-const DIRECTORY: &str = "https://beholder.anarqz.dev";
+const ACCOUNTS: &str = "https://id.infinitymp.dev";
+const DIRECTORY: &str = "https://beholder.infinitymp.dev";
+/// The first addresses of the same Identity Provider and directory. A request that gets no answer from the address
+/// above goes to the one here instead, and the player sees nothing of it ([`request`]).
+const FALLBACKS: [(&str, &str); 2] = [
+    (ACCOUNTS, ORIGIN),
+    (DIRECTORY, "https://beholder.anarqz.dev"),
+];
+/// The Identity Provider's first address: how servers in the directory name it, and what the accounts every Infinity
+/// game of this user shares are kept under (store.rs), so a new address signs nobody out.
+const ORIGIN: &str = "https://id.anarqz.dev";
 pub const DISCORD: &str = "https://discord.gg/ZQqmRuD4MJ";
-pub const PRIVACY: &str = "https://id.anarqz.dev/privacy";
+pub const PRIVACY: &str = "https://id.infinitymp.dev/privacy";
 /// This game's id in the server directory.
 const GAME: &str = "deluxekartmp";
 
@@ -218,8 +229,30 @@ fn local_override(variable: &str, official: &str) -> String {
         .unwrap_or_else(|| official.to_owned())
 }
 
-/// One request. Address, sign-in and contents go through curl's standard input: a command line is no secret.
+/// Whether `a` and `b` are addresses of the same Identity Provider.
+fn same_accounts(a: &str, b: &str) -> bool {
+    a == b || [a, b].iter().all(|url| [ACCOUNTS, ORIGIN].contains(url))
+}
+
+/// The same address at InfinityMP's first domain, for one on its own domain.
+fn fallback(url: &str) -> Option<String> {
+    FALLBACKS.iter().find_map(|(new, old)| {
+        let rest = url.strip_prefix(new)?;
+        (rest.is_empty() || rest.starts_with(['/', '?'])).then(|| format!("{old}{rest}"))
+    })
+}
+
+/// One request. When the address gets no answer at all and has an older one ([`FALLBACKS`]), the request goes there.
 fn request(method: &str, url: &str, bearer: Option<&str>, body: Option<&Value>) -> Answer {
+    let answer = fetch(method, url, bearer, body);
+    match fallback(url) {
+        Some(older) if answer.status == 0 => fetch(method, &older, bearer, body),
+        _ => answer,
+    }
+}
+
+/// Address, sign-in and contents go through curl's standard input: a command line is no secret.
+fn fetch(method: &str, url: &str, bearer: Option<&str>, body: Option<&Value>) -> Answer {
     let quoted = |text: &str| {
         let text = text.replace('\\', "\\\\").replace('"', "\\\"");
         format!("\"{}\"", text.replace(['\r', '\n'], " "))
@@ -314,10 +347,14 @@ impl Inner {
             if !begun.ok() {
                 return state.end(Some(message(begun.code())));
             }
-            // The page must be the Identity Provider's own.
-            let own = url
-                .strip_prefix(&self.accounts)
-                .is_some_and(|rest| rest.starts_with('/'));
+            // The page must be the Identity Provider's own, at any of its addresses.
+            let own = [self.accounts.as_str(), ACCOUNTS, ORIGIN]
+                .into_iter()
+                .filter(|address| same_accounts(address, &self.accounts))
+                .any(|address| {
+                    url.strip_prefix(address)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                });
             if !own || token.is_empty() {
                 return state.end(Some(message("BAD_ANSWER")));
             }
@@ -535,7 +572,12 @@ fn servers(body: &Value, accounts: &str) -> Vec<Value> {
     let items = body["items"].as_array().map_or(&[][..], Vec::as_slice);
     let mut items: Vec<_> = items
         .iter()
-        .filter(|s| s["identity"] == accounts && s["name"].is_string())
+        .filter(|s| {
+            s["identity"]
+                .as_str()
+                .is_some_and(|id| same_accounts(id, accounts))
+        })
+        .filter(|s| s["name"].is_string())
         .filter(|s| s["endpoint"].as_str().is_some_and(seat::server_ok))
         .collect();
     items.sort_by_key(|s| s["official"] != true);
@@ -554,10 +596,14 @@ impl Infinity {
     pub fn new(local: &Path) -> Self {
         let accounts = local_override("MK8_INFINITY_ACCOUNTS", ACCOUNTS);
         // A test service never meets the user's own accounts.
-        let folder = match accounts.as_str() {
-            ACCOUNTS => store::folder(),
-            _ => std::env::var_os("MK8_INFINITY_STORE").map(Into::into),
+        let (folder, origin) = match accounts.as_str() {
+            ACCOUNTS => (store::folder(), ORIGIN),
+            _ => (
+                std::env::var_os("MK8_INFINITY_STORE").map(Into::into),
+                accounts.as_str(),
+            ),
         };
+        let store = folder.map(|folder| Store::new(folder, origin));
         let choice = local.join("infinity-server.json");
         let state = State {
             chosen: load(&choice).ok(),
@@ -565,7 +611,7 @@ impl Infinity {
         };
         Self(Arc::new(Inner {
             choice,
-            store: folder.map(|folder| Store::new(folder, &accounts)),
+            store,
             directory: local_override("MK8_INFINITY_DIRECTORY", DIRECTORY),
             accounts,
             state: Mutex::new(state),
@@ -789,6 +835,10 @@ mod tests {
             ]
         );
         assert!(servers(&Value::Null, ACCOUNTS).is_empty());
+        // The directory still names the Identity Provider by its first address.
+        let first = json!({"items": [{"name": "Official", "endpoint": "https://play.example.net", "identity": ORIGIN}]});
+        assert_eq!(servers(&first, ACCOUNTS).len(), 1);
+        assert!(servers(&first, "http://127.0.0.1:9").is_empty());
 
         let server = |name: &str, official: bool| json!({"name": name, "endpoint": "https://play.example.net", "identity": ACCOUNTS, "official": official});
         let mut many = vec![server("Community", false); MAX_SERVERS];
@@ -798,6 +848,26 @@ mod tests {
             (listed.len(), &listed[0]["name"]),
             (MAX_SERVERS, &json!("Official"))
         );
+    }
+
+    #[test]
+    fn infinitymp_addresses_fall_back_to_the_first_domain() {
+        assert_eq!(
+            fallback("https://id.infinitymp.dev/identity/v1/presence").as_deref(),
+            Some("https://id.anarqz.dev/identity/v1/presence")
+        );
+        assert_eq!(
+            fallback("https://beholder.infinitymp.dev/v2/deluxekartmp/listings").as_deref(),
+            Some("https://beholder.anarqz.dev/v2/deluxekartmp/listings")
+        );
+        assert_eq!(fallback("https://id.infinitymp.dev.example.net/x"), None);
+        assert_eq!(fallback("https://id.anarqz.dev/identity/v1/presence"), None);
+        assert_eq!(
+            fallback("https://deluxekartmp.anarqz.dev/seat/v1/status"),
+            None
+        );
+        assert!(same_accounts(ACCOUNTS, ORIGIN) && same_accounts(ORIGIN, ACCOUNTS));
+        assert!(!same_accounts(ACCOUNTS, "https://id.example.net"));
     }
 
     #[test]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 //! A player's place on a game server. The Identity Provider signs a token for that one server, the server gives a seat
 //! or a place in line for it, and the seat's ticket signs the game in. The server frees a seat nobody asks about, so
 //! the process that waits for the game keeps it ([`Keeper`]), also after the launcher's window is closed.

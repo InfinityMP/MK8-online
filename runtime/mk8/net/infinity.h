@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 // Backend "infinity": the game's own NEX client against an Infinity server. Included by net/netcfg.c; the launcher
 // sets everything here for one run (crates/installer), nothing is saved.
 //   RECOMP_INFINITY_SERVER  ip:port of the game server (TCP). UDP port..port+3 of the same address is its NAT check.

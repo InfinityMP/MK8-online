@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 anarqz (InfinityMP) and contributors. Part of MK8-online, GPL-3.0-or-later (see LICENSE).
 """The Infinity online backend, applied to a verified runtime build copy after toolchain/nextendo.py."""
 from pathlib import Path
 import shutil
