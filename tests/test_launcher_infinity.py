@@ -1,4 +1,5 @@
 """The Infinity tab against a fake Identity Provider and server directory: no real account, no outside service."""
+import base64
 import hashlib
 import json
 import os
@@ -15,6 +16,12 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 DEVICE_KEY = "d.0a0a0a0a." + "1b" * 16
+
+
+def ticket_for(seat, name="Kart_1"):
+    """A seat ticket as the server signs it: prefix, the claims (base64url JSON) and the signature (here the seat)."""
+    claims = base64.urlsafe_b64encode(json.dumps({"v": 1, "name": name}).encode()).rstrip(b"=").decode()
+    return f"dkm1.{claims}.{seat}"
 TOOLS = Path(os.environ.get("MK8_NATIVE_TOOLS") or ROOT / "local/native-tools")
 # Stands in for the game: says what it was told, then runs until the test ends it.
 GAME = """
@@ -23,7 +30,8 @@ fn main() {
     let keys = ["RECOMP_NET_BACKEND", "RECOMP_INFINITY_SERVER", "RECOMP_INFINITY_NAME", "RECOMP_NET_TLS_CA",
         "RECOMP_NET_ID_TOKEN_FILE", "RECOMP_INFINITY_FRIENDS", "RECOMP_INFINITY_SHOWN",
         "RECOMP_INFINITY_STATUS", "RECOMP_INFINITY_RACE", "SteamAppId", "SteamGameId",
-        "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1"];
+        "ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1",
+        "MK8_INFINITY_GAMERTAG", "RECOMP_USER_NAME"];
     let told: Vec<_> = keys.iter().map(|k| env::var(k).unwrap_or_default()).collect();
     fs::write("told.tmp", told.join("\n")).unwrap();
     fs::rename("told.tmp", "told.txt").unwrap();
@@ -53,7 +61,7 @@ class FakeInfinity(ThreadingHTTPServer):
 
     def view(self):
         seat = {"sessionId": self.seat, "nextPollMs": 1000, "state": "queued" if self.line else "seated"}
-        return dict(seat, position=self.line) if self.line else dict(seat, ticket={"token": f"ticket.{self.seat}"})
+        return dict(seat, position=self.line) if self.line else dict(seat, ticket={"token": ticket_for(self.seat)})
 
     def called(self, path):
         return [body for seen, body in self.calls if seen == path]
@@ -444,10 +452,12 @@ class InfinityTests(unittest.TestCase):
         self.assertEqual(self.fake.called("/seat/v1/sessions")[-1], {"identityToken": "for " + self.fake.url})
         told = (saves / "told.txt").read_text().split("\n")
         backend, server, name, certificates, ticket, friends, shown, status, race = told[:9]
-        self.assertEqual(told[9:], ["", "", "", "1"])  # Steam does not take the game for its test application
+        self.assertEqual(told[9:13], ["", "", "", "1"])  # Steam does not take the game for its test application
+        # Others see the gamertag the server signed, not the Mii ("Pilot").
+        self.assertEqual(told[13:], ["Kart_1", "Kart_1"])
         self.assertEqual((backend, server, name), ("infinity", "127.0.0.1:44300", "127.0.0.1"))
         self.assertEqual(Path(certificates).read_text(), "a certificate")
-        self.assertEqual(Path(ticket).read_text(), "ticket.seat2")
+        self.assertEqual(Path(ticket).read_text(), ticket_for("seat2"))
 
         # Friends: who they are, where those on this server are, and where this player is for them.
         ana = 2681591406612245010
@@ -478,14 +488,14 @@ class InfinityTests(unittest.TestCase):
         # The server starts again: another seat, and its ticket for the game, asked for with the sign-in the friends
         # hold (the Identity Provider refuses a second one while the game runs).
         self.fake.seat = None
-        self.wait(lambda: Path(ticket).read_text() == "ticket.seat3")
+        self.wait(lambda: Path(ticket).read_text() == ticket_for("seat3"))
         self.wait(lambda: ("Bearer keyseat3", {"data": room}) in self.fake.called(exchanged.replace("seat2", "seat3")))
 
         (saves / "finish").touch()
         self.wait(lambda: self.fake.called("DELETE /seat/v1/sessions/seat3") == ["Bearer keyseat3"])
         expect(row).to_have_text("Official0/50Selected server")
         self.wait(lambda: not (folder / "infinity-session").exists())
-        self.assertNotIn("ticket.seat", (folder / "game.log").read_text())
+        self.assertNotIn(ticket_for("seat").split(".")[1], (folder / "game.log").read_text())
 
     def test_nextendo_is_off(self):
         page = self.launcher()
