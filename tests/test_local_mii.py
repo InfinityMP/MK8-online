@@ -264,6 +264,21 @@ int main(void) {
  encoded[0x31*2]='f'; encoded[0x31*2+1]='f';
  _putenv_s("MK8_MII_CHARINFO",encoded); assert(!mk8_profile_charinfo(out));
  _putenv_s("MK8_MII_CHARINFO","00"); assert(!mk8_profile_charinfo(out));
+ /* On Infinity the Mii is named after the gamertag, cut to 10 characters; the rest of it stays the player's. */
+ _putenv_s("MK8_MII_CHARINFO",encoded); encoded[0x31*2]='8'; encoded[0x31*2+1]='3';
+ _putenv_s("MK8_MII_CHARINFO",encoded);
+ _putenv_s("MK8_INFINITY_GAMERTAG","Halochist8742");
+ assert(mk8_profile_charinfo(out) && !memcmp(out,again,0x10) && !memcmp(out+0x26,again+0x26,0x58-0x26));
+ static const char cut[]="Halochist8";
+ for(int i=0;i<10;i++)assert(out[0x10+2*i]==(uint8_t)cut[i] && out[0x11+2*i]==0);
+ assert(!out[0x24] && !out[0x25] && mk8_charinfo_valid(out));
+ assert(mk8_mii_get(list,sizeof list,0x5c,1,true)==1 && !memcmp(list,out,0x58));
+ _putenv_s("MK8_INFINITY_GAMERTAG","Ana");assert(mk8_profile_charinfo(out) && out[0x10]=='A' && out[0x14]=='a' && !out[0x16]&&!out[0x17]);
+ _putenv_s("MK8_MII_CHARINFO","00");_putenv_s("MK8_MII_ID","");  /* no profile: the stand-in is named after it too */
+ assert(mk8_mii_get(list,sizeof list,0x5c,1,true)==1 && list[0x10]=='A' && list[0x12]=='n' && !list[0x16]);
+ _putenv_s("MK8_INFINITY_GAMERTAG","bad name"); assert(mk8_mii_get(list,sizeof list,0x5c,1,true)==1 && list[0x10]=='P');
+ _putenv_s("MK8_INFINITY_GAMERTAG",""); _putenv_s("MK8_MII_CHARINFO",encoded);
+ assert(mk8_profile_charinfo(out) && out[0x10]=='I');  /* elsewhere, the Mii's own name */
  return 0;
 }
 ''', encoding='utf-8')

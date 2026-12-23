@@ -633,6 +633,13 @@ impl App {
             );
         }
         let pilot = self.mii_name()?;
+        // On Infinity others see the gamertag the server signed, never a name the player typed.
+        let pilot = match &infinity {
+            Some(seat) => seat
+                .gamertag()
+                .ok_or("O servidor deu um ingresso sem gamertag.")?,
+            None => pilot,
+        };
         if nextendo && (!mk8_installer::nextendo_trusted(&self.local) || online || play.is_some()) {
             return Err("Nextendo indisponível nesta sessão.".into());
         }

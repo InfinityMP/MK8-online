@@ -47,7 +47,32 @@ static bool mk8_charinfo_valid(const uint8_t data[0x58]) {
     for (int i=0; i<50; i++) if (data[0x26+i]>limits[i]) return false;
     return true;
 }
+// On Infinity (the launcher sets MK8_INFINITY_GAMERTAG for that run only) the player's Mii is named after the gamertag
+// the server signed, cut to the 10 characters a Mii name holds: never a name the player typed. A gamertag is 3-16 of
+// A-Z a-z 0-9 - _ (anything else leaves the Mii as it is).
+static bool mk8_infinity_mii_name(uint8_t *charinfo) {
+    const char *tag = getenv("MK8_INFINITY_GAMERTAG");
+    size_t n = tag ? strlen(tag) : 0;
+    if (n < 3 || n > 16) return false;
+    for (size_t i = 0; i < n; i++) {
+        char c = tag[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+            return false;
+    }
+    if (n > 10) n = 10;
+    memset(charinfo + 0x10, 0, 0x16);  // nickname: 10 UTF-16 characters and their end
+    for (size_t i = 0; i < n; i++) charinfo[0x10 + 2 * i] = (uint8_t)tag[i];
+    return true;
+}
+
+static bool mk8_profile_charinfo_as_typed(uint8_t *out);
 static bool mk8_profile_charinfo(uint8_t *out) {
+    if (!mk8_profile_charinfo_as_typed(out)) return false;
+    if (out) mk8_infinity_mii_name(out);
+    return true;
+}
+
+static bool mk8_profile_charinfo_as_typed(uint8_t *out) {
     const char *raw = getenv("MK8_MII_CHARINFO");
     if (raw && *raw) {
         uint8_t data[0x58];
@@ -109,7 +134,7 @@ static unsigned mk8_mii_get(uint8_t *out, size_t bytes, size_t stride, uint32_t 
     unsigned count = 0;
     if ((sources & 1) && local && bytes >= stride) {
         memset(out, 0, stride);
-        if (!mk8_profile_charinfo(out)) mii_default_charinfo(out, "Player");
+        if (!mk8_profile_charinfo(out)) mii_default_charinfo(out, "Player"), mk8_infinity_mii_name(out);
         count++;
     }
     // Six data-only presets; no mesh or portrait is supplied by these CharInfo records.

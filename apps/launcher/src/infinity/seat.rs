@@ -165,6 +165,11 @@ impl Seat {
         Duration::from_millis(self.wait_ms.clamp(1_000, 30_000))
     }
 
+    /// The player's Infinity gamertag, as the server signed it into the ticket: the only name others see on Infinity.
+    pub fn gamertag(&self) -> Option<String> {
+        gamertag(&self.ticket)
+    }
+
     pub fn url(&self) -> String {
         format!("{}/seat/v1/sessions/{}", self.server, self.id)
     }
@@ -205,6 +210,38 @@ fn server_code(answer: &super::Answer) -> String {
         code => code,
     }
     .into()
+}
+
+/// The `name` a seat ticket (`<prefix>.<base64url JSON claims>.<signature>`) is for, when it is a gamertag. The game
+/// server checks the signature; this only reads what it signed.
+fn gamertag(ticket: &str) -> Option<String> {
+    let (input, _signature) = ticket.rsplit_once('.')?;
+    let (_prefix, payload) = input.rsplit_once('.')?;
+    let claims: Value = serde_json::from_slice(&base64url(payload)?).ok()?;
+    let name = claims["name"].as_str()?;
+    super::store::name_ok(name).then(|| name.to_owned())
+}
+
+fn base64url(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    };
+    let (mut out, mut bits, mut have) = (Vec::with_capacity(text.len() * 3 / 4), 0u32, 0);
+    for c in text.bytes() {
+        bits = bits << 6 | u32::from(value(c)?);
+        have += 6;
+        if have >= 8 {
+            have -= 8;
+            out.push((bits >> have) as u8);
+            bits &= (1 << have) - 1;
+        }
+    }
+    Some(out)
 }
 
 /// Whether the server no longer knows the seat: it started again, or ended it.
@@ -301,7 +338,14 @@ impl Keeper {
             true => OsString::new(),
             false => files.certificates().into(),
         };
+        let Some(gamertag) = seat.gamertag() else {
+            files.remove();
+            seat.leave();
+            return Err("O servidor deu um ingresso sem gamertag.".into());
+        };
         let environment = vec![
+            // Others see this player by the gamertag alone: as the account's name and its Mii's (runtime local_mii.inc).
+            ("MK8_INFINITY_GAMERTAG", gamertag.into()),
             ("RECOMP_NET_BACKEND", "infinity".into()),
             ("RECOMP_INFINITY_SERVER", seat.address.clone().into()),
             ("RECOMP_INFINITY_NAME", seat.name.clone().into()),
@@ -439,5 +483,24 @@ mod tests {
         assert!(seat.seated() && seat.wait() == Duration::from_secs(1));
         seat.update(&json!({"ticket": {"token": "a\"b"}}));
         assert!(!seat.seated());
+    }
+
+    #[test]
+    fn the_gamertag_is_the_tickets() {
+        let ticket = |payload: &str| format!("npln-t1.{payload}.c2lnbmF0dXJl");
+        let good = ticket("eyJ2IjoxLCJuYW1lIjoiSGFsb19jaGlzdC04NzQyIiwiZXhwIjo5fQ");
+        assert_eq!(gamertag(&good).as_deref(), Some("Halo_chist-8742"));
+        let mut seat = Seat::default();
+        seat.update(&json!({"ticket": {"token": good}}));
+        assert_eq!(seat.gamertag().as_deref(), Some("Halo_chist-8742"));
+        // Not a gamertag, not JSON, not base64, no signature: none.
+        for bad in [
+            ticket("eyJ2IjoxLCJuYW1lIjoiYmFkIG5hbWUifQ"),
+            ticket("bm90IGpzb24"),
+            ticket("e30*"),
+            "eyJ2IjoxLCJuYW1lIjoiSGFsb19jaGlzdC04NzQyIiwiZXhwIjo5fQ".into(),
+        ] {
+            assert_eq!(gamertag(&bad), None, "{bad}");
+        }
     }
 }
